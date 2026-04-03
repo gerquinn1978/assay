@@ -2,7 +2,8 @@ import asyncio
 from dataclasses import dataclass
 from pathlib import Path
 
-from assay.engine.state import ExperimentState, PhaseState, save_state
+from assay.engine.signals import PauseController
+from assay.engine.state import ExperimentState, load_state, save_state
 from assay.models import ExperimentConfig
 from assay.output.writer import create_experiment_dir, write_artefact
 from assay.providers.base import LLMProvider
@@ -48,11 +49,29 @@ def _build_work_items(config: ExperimentConfig) -> list[_WorkItem]:
     return items
 
 
+def _filter_work_items(
+    items: list[_WorkItem],
+    state: ExperimentState,
+) -> list[_WorkItem]:
+    """Filter out completed items and prioritise failed items for retry."""
+    completed = set(state.generate.completed)
+    failed = set(state.generate.failed.keys())
+
+    remaining = [item for item in items if item.artefact_id not in completed]
+
+    # Failed items go first (TC-EP-8-10)
+    failed_items = [item for item in remaining if item.artefact_id in failed]
+    new_items = [item for item in remaining if item.artefact_id not in failed]
+    return failed_items + new_items
+
+
 async def run_generate(
     config: ExperimentConfig,
     output_base: Path,
     providers: dict[str, LLMProvider],
     config_path: Path,
+    pause_controller: PauseController | None = None,
+    resume_dir: Path | None = None,
 ) -> GenerateResult:
     """Run the generate phase of an experiment.
 
@@ -61,39 +80,56 @@ async def run_generate(
         output_base: Base directory for experiment output.
         providers: Map of provider name to provider instance.
         config_path: Path to the original config YAML file (copied into output dir).
+        pause_controller: Optional controller for pause/stop signals.
+        resume_dir: If resuming, the existing experiment directory.
 
     Returns:
         GenerateResult with experiment directory and artefact count.
     """
-    exp_dir = create_experiment_dir(output_base, config.name or "experiment", config_path)
+    ctrl = pause_controller or PauseController()
+
+    # Resume or fresh start
+    if resume_dir is not None:
+        exp_dir = resume_dir
+        state_path = exp_dir / "state.json"
+        state = load_state(state_path)
+        if state is None:
+            state = ExperimentState(experiment_id=exp_dir.name)
+    else:
+        exp_dir = create_experiment_dir(output_base, config.name or "experiment", config_path)
+        state_path = exp_dir / "state.json"
+        state = ExperimentState(experiment_id=exp_dir.name)
+
     artefacts_dir = exp_dir / "artefacts"
-    state_path = exp_dir / "state.json"
+    all_work_items = _build_work_items(config)
 
-    work_items = _build_work_items(config)
+    # Set total and filter for resume
+    state.generate.total = len(all_work_items)
+    state.generate.status = "running"
+    work_items = _filter_work_items(all_work_items, state)
 
-    # Initialise experiment state (ADR-006)
-    state = ExperimentState(
-        experiment_id=exp_dir.name,
-        generate=PhaseState(
-            status="running",
-            total=len(work_items),
-        ),
-    )
-
-    # Build per-provider semaphores (Ramalho: asyncio.Semaphore for concurrency control)
+    # Build per-provider semaphores
     semaphores: dict[str, asyncio.Semaphore] = {}
     for provider_name in providers:
-        limit = config.concurrency.get(provider_name, 10)  # default 10
+        limit = config.concurrency.get(provider_name, 10)
         semaphores[provider_name] = asyncio.Semaphore(limit)
 
     artefacts_created = 0
 
     async def process_item(item: _WorkItem) -> None:
         nonlocal artefacts_created
+
+        # Check pause/stop before acquiring semaphore (ADR-007)
+        if ctrl.is_paused or ctrl.is_stopped:
+            return
+
         provider = providers[item.provider_name]
         semaphore = semaphores[item.provider_name]
 
         async with semaphore:
+            # Re-check after acquiring semaphore (may have waited)
+            if ctrl.is_paused or ctrl.is_stopped:
+                return
             result = await provider.generate(
                 model=item.model,
                 system_prompt=item.system_prompt,
@@ -102,14 +138,33 @@ async def run_generate(
             write_artefact(artefacts_dir, item.artefact_id, result.content)
             artefacts_created += 1
             state.generate.completed.append(item.artefact_id)
+            # Clear from failed if it was a retry
+            state.generate.failed.pop(item.artefact_id, None)
             save_state(state, state_path)
 
-    # Dispatch all work items concurrently (bounded by semaphores)
-    async with asyncio.TaskGroup() as tg:
-        for item in work_items:
-            tg.create_task(process_item(item))
+    # Dispatch work items, checking pause/stop before each
+    if ctrl.is_stopped:
+        # Already stopped before we start — save state and return
+        state.generate.status = "paused_user"
+        save_state(state, state_path)
+        return GenerateResult(experiment_dir=exp_dir, artefacts_created=0)
 
-    state.generate.status = "completed"
+    try:
+        async with asyncio.TaskGroup() as tg:
+            for item in work_items:
+                if ctrl.is_paused or ctrl.is_stopped:
+                    break
+                tg.create_task(process_item(item))
+    except* asyncio.CancelledError:
+        pass  # Tasks cancelled on stop — expected
+
+    if ctrl.is_paused or ctrl.is_stopped:
+        state.generate.status = "paused_user"
+    elif len(state.generate.completed) == len(all_work_items):
+        state.generate.status = "completed"
+    else:
+        state.generate.status = "paused_user"
+
     save_state(state, state_path)
 
     return GenerateResult(
