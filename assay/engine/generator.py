@@ -2,6 +2,7 @@ import asyncio
 from dataclasses import dataclass
 from pathlib import Path
 
+from assay.engine.state import ExperimentState, PhaseState, save_state
 from assay.models import ExperimentConfig
 from assay.output.writer import create_experiment_dir, write_artefact
 from assay.providers.base import LLMProvider
@@ -66,8 +67,18 @@ async def run_generate(
     """
     exp_dir = create_experiment_dir(output_base, config.name or "experiment", config_path)
     artefacts_dir = exp_dir / "artefacts"
+    state_path = exp_dir / "state.json"
 
     work_items = _build_work_items(config)
+
+    # Initialise experiment state (ADR-006)
+    state = ExperimentState(
+        experiment_id=exp_dir.name,
+        generate=PhaseState(
+            status="running",
+            total=len(work_items),
+        ),
+    )
 
     # Build per-provider semaphores (Ramalho: asyncio.Semaphore for concurrency control)
     semaphores: dict[str, asyncio.Semaphore] = {}
@@ -90,11 +101,16 @@ async def run_generate(
             )
             write_artefact(artefacts_dir, item.artefact_id, result.content)
             artefacts_created += 1
+            state.generate.completed.append(item.artefact_id)
+            save_state(state, state_path)
 
     # Dispatch all work items concurrently (bounded by semaphores)
     async with asyncio.TaskGroup() as tg:
         for item in work_items:
             tg.create_task(process_item(item))
+
+    state.generate.status = "completed"
+    save_state(state, state_path)
 
     return GenerateResult(
         experiment_dir=exp_dir,
