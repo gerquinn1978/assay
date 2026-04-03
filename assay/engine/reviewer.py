@@ -16,7 +16,7 @@ from pathlib import Path
 from assay.engine.cost import CostTracker
 from assay.engine.retry import classify_error, is_content_error, with_retry
 from assay.engine.signals import PauseController
-from assay.engine.state import ExperimentState, load_state, save_state
+from assay.engine.state import load_state, save_state
 from assay.errors import BudgetExceededError, ContentError, ProviderError
 from assay.models import ExperimentConfig, ReviewConfig
 from assay.providers.base import LLMProvider
@@ -111,8 +111,8 @@ async def run_review(
     ctrl = pause_controller or PauseController()
     state_path = experiment_dir / "state.json"
     state = load_state(state_path)
-    if state is None:
-        state = ExperimentState(experiment_id=experiment_dir.name)
+    if state is None or state.generate.status != "completed":
+        raise RuntimeError("Generate phase not complete. Run 'generate' first.")
 
     artefacts_dir = experiment_dir / "artefacts"
     reviews_dir = experiment_dir / "reviews"
