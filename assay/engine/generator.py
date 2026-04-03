@@ -2,8 +2,10 @@ import asyncio
 from dataclasses import dataclass
 from pathlib import Path
 
+from assay.engine.cost import CostTracker
 from assay.engine.signals import PauseController
 from assay.engine.state import ExperimentState, load_state, save_state
+from assay.errors import BudgetExceededError
 from assay.models import ExperimentConfig
 from assay.output.writer import create_experiment_dir, write_artefact
 from assay.providers.base import LLMProvider
@@ -108,6 +110,13 @@ async def run_generate(
     state.generate.status = "running"
     work_items = _filter_work_items(all_work_items, state)
 
+    # Initialise cost tracker (restore from state on resume)
+    if state.cost:
+        cost_tracker = CostTracker.from_dict(state.cost, budget_limit=config.budget_limit)
+    else:
+        cost_tracker = CostTracker(budget_limit=config.budget_limit)
+    budget_exceeded = False
+
     # Build per-provider semaphores
     semaphores: dict[str, asyncio.Semaphore] = {}
     for provider_name in providers:
@@ -117,10 +126,10 @@ async def run_generate(
     artefacts_created = 0
 
     async def process_item(item: _WorkItem) -> None:
-        nonlocal artefacts_created
+        nonlocal artefacts_created, budget_exceeded
 
-        # Check pause/stop before acquiring semaphore (ADR-007)
-        if ctrl.is_paused or ctrl.is_stopped:
+        # Check pause/stop/budget before acquiring semaphore (ADR-007)
+        if ctrl.is_paused or ctrl.is_stopped or budget_exceeded:
             return
 
         provider = providers[item.provider_name]
@@ -128,13 +137,31 @@ async def run_generate(
 
         async with semaphore:
             # Re-check after acquiring semaphore (may have waited)
-            if ctrl.is_paused or ctrl.is_stopped:
+            if ctrl.is_paused or ctrl.is_stopped or budget_exceeded:
                 return
             result = await provider.generate(
                 model=item.model,
                 system_prompt=item.system_prompt,
                 user_prompt=item.user_prompt,
             )
+
+            # Record cost and check budget
+            cost_tracker.record(result)
+            state.cost = cost_tracker.to_dict()
+
+            try:
+                cost_tracker.check_budget()
+            except BudgetExceededError:
+                budget_exceeded = True
+                # Still save the artefact that was generated
+                write_artefact(artefacts_dir, item.artefact_id, result.content)
+                artefacts_created += 1
+                state.generate.completed.append(item.artefact_id)
+                state.generate.failed.pop(item.artefact_id, None)
+                state.generate.status = "paused_budget"
+                save_state(state, state_path)
+                return
+
             write_artefact(artefacts_dir, item.artefact_id, result.content)
             artefacts_created += 1
             state.generate.completed.append(item.artefact_id)
@@ -152,18 +179,23 @@ async def run_generate(
     try:
         async with asyncio.TaskGroup() as tg:
             for item in work_items:
-                if ctrl.is_paused or ctrl.is_stopped:
+                if ctrl.is_paused or ctrl.is_stopped or budget_exceeded:
                     break
                 tg.create_task(process_item(item))
     except* asyncio.CancelledError:
         pass  # Tasks cancelled on stop — expected
 
-    if ctrl.is_paused or ctrl.is_stopped:
+    if budget_exceeded:
+        state.generate.status = "paused_budget"
+    elif ctrl.is_paused or ctrl.is_stopped:
         state.generate.status = "paused_user"
     elif len(state.generate.completed) == len(all_work_items):
         state.generate.status = "completed"
     else:
         state.generate.status = "paused_user"
+
+    # Persist final cost state
+    state.cost = cost_tracker.to_dict()
 
     save_state(state, state_path)
 
