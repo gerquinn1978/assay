@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 
 from assay.errors import ContentError, ProviderError
 from assay.providers.base import GenerateResult
@@ -25,7 +26,7 @@ _REFUSAL_MARKERS = (
 
 
 async def with_retry(
-    fn,
+    fn: Callable[[], Awaitable[GenerateResult]],
     max_retries: int,
     item_id: str,
 ) -> GenerateResult:
@@ -71,7 +72,7 @@ def classify_error(result: GenerateResult) -> str:
 
 
 async def with_content_retry(
-    fn,
+    fn: Callable[[], Awaitable[GenerateResult]],
     item_id: str,
 ) -> GenerateResult:
     """Call fn, check for content error, retry once if needed.

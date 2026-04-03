@@ -1,23 +1,30 @@
+"""Generate phase — produce artefacts from producer groups.
+
+Each producer group generates sample_size artefacts using its configured
+provider and model. The generate phase uses the shared dispatcher for
+TaskGroup + Semaphore + pause/stop/budget + content retry handling.
+"""
+
+from __future__ import annotations
+
 import asyncio
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 
-import logging
-
 from assay.engine.cost import CostTracker
-from assay.engine.retry import classify_error, is_content_error, with_retry
+from assay.engine.dispatcher import dispatch_items
 from assay.engine.signals import PauseController
 from assay.engine.state import ExperimentState, load_state, save_state
-from assay.errors import BudgetExceededError, ContentError, ProviderError
 from assay.models import ExperimentConfig
 from assay.output.writer import create_experiment_dir, write_artefact
-from assay.providers.base import LLMProvider
+from assay.providers.base import GenerateResult, LLMProvider
 
 logger = logging.getLogger(__name__)
 
 
 @dataclass
-class GenerateResult:
+class GeneratePhaseResult:
     """Result of a generate phase run."""
 
     experiment_dir: Path
@@ -79,20 +86,8 @@ async def run_generate(
     config_path: Path,
     pause_controller: PauseController | None = None,
     resume_dir: Path | None = None,
-) -> GenerateResult:
-    """Run the generate phase of an experiment.
-
-    Args:
-        config: The validated experiment configuration.
-        output_base: Base directory for experiment output.
-        providers: Map of provider name to provider instance.
-        config_path: Path to the original config YAML file (copied into output dir).
-        pause_controller: Optional controller for pause/stop signals.
-        resume_dir: If resuming, the existing experiment directory.
-
-    Returns:
-        GenerateResult with experiment directory and artefact count.
-    """
+) -> GeneratePhaseResult:
+    """Run the generate phase of an experiment."""
     ctrl = pause_controller or PauseController()
 
     # Resume or fresh start
@@ -110,7 +105,6 @@ async def run_generate(
     artefacts_dir = exp_dir / "artefacts"
     all_work_items = _build_work_items(config)
 
-    # Set total and filter for resume
     state.generate.total = len(all_work_items)
     state.generate.status = "running"
     work_items = _filter_work_items(all_work_items, state)
@@ -120,112 +114,55 @@ async def run_generate(
         cost_tracker = CostTracker.from_dict(state.cost, budget_limit=config.budget_limit)
     else:
         cost_tracker = CostTracker(budget_limit=config.budget_limit)
-    budget_exceeded = False
 
-    # Build per-provider semaphores
-    semaphores: dict[str, asyncio.Semaphore] = {}
-    for provider_name in providers:
-        limit = config.concurrency.get(provider_name, 10)
-        semaphores[provider_name] = asyncio.Semaphore(limit)
+    # Build item-id-to-work-item lookup for process_fn
+    work_lookup = {item.artefact_id: item for item in work_items}
 
     artefacts_created = 0
 
-    async def process_item(item: _WorkItem) -> None:
-        nonlocal artefacts_created, budget_exceeded
+    async def process_fn(
+        item_id: str,
+        provider: object,
+        semaphore: asyncio.Semaphore,
+    ) -> GenerateResult:
+        item = work_lookup[item_id]
+        return await provider.generate(  # type: ignore[union-attr]
+            model=item.model,
+            system_prompt=item.system_prompt,
+            user_prompt=item.user_prompt,
+        )
 
-        # Check pause/stop/budget before acquiring semaphore (ADR-007)
-        if ctrl.is_paused or ctrl.is_stopped or budget_exceeded:
-            return
-
-        provider = providers[item.provider_name]
-        semaphore = semaphores[item.provider_name]
-
-        async with semaphore:
-            # Re-check after acquiring semaphore (may have waited)
-            if ctrl.is_paused or ctrl.is_stopped or budget_exceeded:
-                return
-
-            try:
-                # API retry with exponential backoff
-                async def call_provider():
-                    return await provider.generate(
-                        model=item.model,
-                        system_prompt=item.system_prompt,
-                        user_prompt=item.user_prompt,
-                    )
-
-                result = await with_retry(
-                    call_provider,
-                    max_retries=config.max_retries,
-                    item_id=item.artefact_id,
-                )
-
-                # Content error: single retry, no backoff (EP-11)
-                if is_content_error(result):
-                    error_type = classify_error(result)
-                    logger.warning(
-                        "%s: content error (%s), retrying once",
-                        item.artefact_id,
-                        error_type,
-                    )
-                    result = await call_provider()
-                    if is_content_error(result):
-                        raise ContentError(
-                            f"{item.artefact_id}: content error after retry",
-                            artefact_id=item.artefact_id,
-                            failure_type=classify_error(result),
-                        )
-
-            except (ProviderError, ContentError) as e:
-                # Record failure and continue to next item
-                state.generate.failed[item.artefact_id] = str(e)
-                save_state(state, state_path)
-                logger.warning("%s: failed — %s", item.artefact_id, e)
-                return
-
-            # Record cost and check budget
-            cost_tracker.record(result)
-            state.cost = cost_tracker.to_dict()
-
-            try:
-                cost_tracker.check_budget()
-            except BudgetExceededError:
-                budget_exceeded = True
-                # Still save the artefact that was generated
-                write_artefact(artefacts_dir, item.artefact_id, result.content)
-                artefacts_created += 1
-                state.generate.completed.append(item.artefact_id)
-                state.generate.failed.pop(item.artefact_id, None)
-                state.generate.status = "paused_budget"
-                save_state(state, state_path)
-                return
-
-            write_artefact(artefacts_dir, item.artefact_id, result.content)
-            artefacts_created += 1
-            state.generate.completed.append(item.artefact_id)
-            # Clear from failed if it was a retry
-            state.generate.failed.pop(item.artefact_id, None)
-            save_state(state, state_path)
-
-    # Dispatch work items, checking pause/stop before each
-    if ctrl.is_stopped:
-        # Already stopped before we start — save state and return
-        state.generate.status = "paused_user"
+    async def on_complete(item_id: str, result: GenerateResult) -> None:
+        nonlocal artefacts_created
+        write_artefact(artefacts_dir, item_id, result.content)
+        artefacts_created += 1
+        state.generate.completed.append(item_id)
+        state.generate.failed.pop(item_id, None)
+        state.cost = cost_tracker.to_dict()
         save_state(state, state_path)
-        return GenerateResult(experiment_dir=exp_dir, artefacts_created=0)
 
-    try:
-        async with asyncio.TaskGroup() as tg:
-            for item in work_items:
-                if ctrl.is_paused or ctrl.is_stopped or budget_exceeded:
-                    break
-                tg.create_task(process_item(item))
-    except* asyncio.CancelledError:
-        pass  # Tasks cancelled on stop — expected
+    async def on_error(item_id: str, error: Exception) -> None:
+        state.generate.failed[item_id] = str(error)
+        save_state(state, state_path)
 
-    if budget_exceeded:
+    dispatch_items_list = [(item.artefact_id, item.provider_name) for item in work_items]
+
+    info = await dispatch_items(
+        items=dispatch_items_list,
+        providers=providers,
+        concurrency=config.concurrency,
+        process_fn=process_fn,
+        on_complete=on_complete,
+        cost_tracker=cost_tracker,
+        max_retries=config.max_retries,
+        pause_controller=ctrl,
+        on_error=on_error,
+    )
+
+    # Determine final status
+    if info.budget_exceeded:
         state.generate.status = "paused_budget"
-    elif ctrl.is_paused or ctrl.is_stopped:
+    elif info.paused or info.stopped:
         state.generate.status = "paused_user"
     elif len(state.generate.completed) == len(all_work_items):
         state.generate.status = "completed"
@@ -234,12 +171,10 @@ async def run_generate(
     else:
         state.generate.status = "paused_user"
 
-    # Persist final cost state
     state.cost = cost_tracker.to_dict()
-
     save_state(state, state_path)
 
-    return GenerateResult(
+    return GeneratePhaseResult(
         experiment_dir=exp_dir,
         artefacts_created=artefacts_created,
     )

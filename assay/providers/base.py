@@ -1,6 +1,6 @@
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 
 @dataclass
@@ -20,6 +20,7 @@ class StreamChunk:
     done: bool
 
 
+@runtime_checkable
 class LLMProvider(Protocol):
     async def generate(
         self,

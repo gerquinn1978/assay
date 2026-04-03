@@ -3,6 +3,7 @@
 Implements reviewer blindness (EP-5): reviewers see only the rubric and
 artefact content, never the group name, producer prompt, or metadata.
 Shuffle mapping (EP-6) assigns anonymised IDs so file names reveal nothing.
+Uses the shared dispatcher for TaskGroup + Semaphore + pause/stop/budget.
 """
 
 from __future__ import annotations
@@ -14,12 +15,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from assay.engine.cost import CostTracker
-from assay.engine.retry import classify_error, is_content_error, with_retry
+from assay.engine.dispatcher import dispatch_items
 from assay.engine.signals import PauseController
 from assay.engine.state import load_state, save_state
-from assay.errors import BudgetExceededError, ContentError, ProviderError
 from assay.models import ExperimentConfig, ReviewConfig
-from assay.providers.base import LLMProvider
+from assay.providers.base import GenerateResult, LLMProvider
 
 logger = logging.getLogger(__name__)
 
@@ -139,105 +139,56 @@ async def run_review(
         cost_tracker = CostTracker.from_dict(state.cost, budget_limit=config.budget_limit)
     else:
         cost_tracker = CostTracker(budget_limit=config.budget_limit)
-    budget_exceeded = False
 
-    # Semaphores
-    semaphores: dict[str, asyncio.Semaphore] = {}
-    for provider_name in providers:
-        limit = config.concurrency.get(provider_name, 10)
-        semaphores[provider_name] = asyncio.Semaphore(limit)
+    # Build item lookup for process_fn
+    work_lookup = {item.review_id: item for item in work_items}
 
     reviews_created = 0
 
-    async def process_review(item: _ReviewItem) -> None:
-        nonlocal reviews_created, budget_exceeded
+    async def process_fn(
+        item_id: str,
+        provider: object,
+        semaphore: asyncio.Semaphore,
+    ) -> GenerateResult:
+        item = work_lookup[item_id]
+        return await provider.generate(  # type: ignore[union-attr]
+            model=item.model,
+            system_prompt=item.system_prompt,
+            user_prompt=item.user_prompt,
+        )
 
-        if ctrl.is_paused or ctrl.is_stopped or budget_exceeded:
-            return
-
-        provider = providers[item.provider_name]
-        semaphore = semaphores[item.provider_name]
-
-        async with semaphore:
-            if ctrl.is_paused or ctrl.is_stopped or budget_exceeded:
-                return
-
-            try:
-
-                async def call_provider():
-                    return await provider.generate(
-                        model=item.model,
-                        system_prompt=item.system_prompt,
-                        user_prompt=item.user_prompt,
-                    )
-
-                result = await with_retry(
-                    call_provider,
-                    max_retries=config.max_retries,
-                    item_id=item.review_id,
-                )
-
-                if is_content_error(result):
-                    error_type = classify_error(result)
-                    logger.warning(
-                        "%s: content error (%s), retrying once",
-                        item.review_id,
-                        error_type,
-                    )
-                    result = await call_provider()
-                    if is_content_error(result):
-                        raise ContentError(
-                            f"{item.review_id}: content error after retry",
-                            artefact_id=item.review_id,
-                            failure_type=classify_error(result),
-                        )
-
-            except (ProviderError, ContentError) as e:
-                state.review.failed[item.review_id] = str(e)
-                save_state(state, state_path)
-                logger.warning("%s: failed — %s", item.review_id, e)
-                return
-
-            # Record cost
-            cost_tracker.record(result)
-            state.cost = cost_tracker.to_dict()
-
-            try:
-                cost_tracker.check_budget()
-            except BudgetExceededError:
-                budget_exceeded = True
-                _write_review(reviews_dir, item, result.content)
-                reviews_created += 1
-                state.review.completed.append(item.review_id)
-                state.review.failed.pop(item.review_id, None)
-                state.review.status = "paused_budget"
-                save_state(state, state_path)
-                return
-
-            _write_review(reviews_dir, item, result.content)
-            reviews_created += 1
-            state.review.completed.append(item.review_id)
-            state.review.failed.pop(item.review_id, None)
-            save_state(state, state_path)
-
-    # Dispatch
-    if ctrl.is_stopped:
-        state.review.status = "paused_user"
+    async def on_complete(item_id: str, result: GenerateResult) -> None:
+        nonlocal reviews_created
+        item = work_lookup[item_id]
+        _write_review(reviews_dir, item, result.content)
+        reviews_created += 1
+        state.review.completed.append(item_id)
+        state.review.failed.pop(item_id, None)
+        state.cost = cost_tracker.to_dict()
         save_state(state, state_path)
-        return ReviewResult(experiment_dir=experiment_dir, reviews_created=0)
 
-    try:
-        async with asyncio.TaskGroup() as tg:
-            for item in work_items:
-                if ctrl.is_paused or ctrl.is_stopped or budget_exceeded:
-                    break
-                tg.create_task(process_review(item))
-    except* asyncio.CancelledError:
-        pass
+    async def on_error(item_id: str, error: Exception) -> None:
+        state.review.failed[item_id] = str(error)
+        save_state(state, state_path)
 
-    if budget_exceeded:
+    dispatch_items_list = [(item.review_id, item.provider_name) for item in work_items]
+
+    info = await dispatch_items(
+        items=dispatch_items_list,
+        providers=providers,
+        concurrency=config.concurrency,
+        process_fn=process_fn,
+        on_complete=on_complete,
+        cost_tracker=cost_tracker,
+        max_retries=config.max_retries,
+        pause_controller=ctrl,
+        on_error=on_error,
+    )
+
+    # Determine final status
+    if info.budget_exceeded:
         state.review.status = "paused_budget"
-    elif ctrl.is_paused or ctrl.is_stopped:
+    elif info.paused or info.stopped:
         state.review.status = "paused_user"
     elif len(state.review.completed) == len(all_items):
         state.review.status = "completed"

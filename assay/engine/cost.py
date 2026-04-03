@@ -47,6 +47,10 @@ class CostTracker:
     def total_usd(self) -> float:
         return self._total_usd
 
+    @property
+    def budget_limit(self) -> float | None:
+        return self._budget_limit
+
     def record(self, result: GenerateResult) -> None:
         """Record cost from an API call result."""
         cost = calculate_cost(result)

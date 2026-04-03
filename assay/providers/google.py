@@ -1,5 +1,7 @@
+from __future__ import annotations
+
 from collections.abc import AsyncIterator
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import google.generativeai as genai
 from google.api_core import exceptions as google_exceptions
@@ -7,9 +9,12 @@ from google.api_core import exceptions as google_exceptions
 from assay.errors import ProviderError
 from assay.providers.base import GenerateResult, StreamChunk
 
+if TYPE_CHECKING:
+    pass
+
 
 class GoogleProvider:
-    def __init__(self, model: Any | None = None):
+    def __init__(self, model: genai.GenerativeModel | None = None):
         self._model = model
 
     def _get_model(self, model: str, system_prompt: str | None) -> genai.GenerativeModel:

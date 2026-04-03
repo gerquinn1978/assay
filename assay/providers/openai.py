@@ -36,7 +36,7 @@ class OpenAIProvider:
             raise ProviderError(str(e), provider="openai", retryable=True) from e
 
         return GenerateResult(
-            content=response.choices[0].message.content,
+            content=response.choices[0].message.content or "",
             input_tokens=response.usage.prompt_tokens,
             output_tokens=response.usage.completion_tokens,
             model=response.model,

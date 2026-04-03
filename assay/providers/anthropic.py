@@ -36,7 +36,7 @@ class AnthropicProvider:
             raise ProviderError(str(e), provider="anthropic", retryable=True) from e
 
         return GenerateResult(
-            content=response.content[0].text,
+            content=response.content[0].text if response.content else "",
             input_tokens=response.usage.input_tokens,
             output_tokens=response.usage.output_tokens,
             model=response.model,
@@ -53,13 +53,27 @@ class AnthropicProvider:
             "model": model,
             "max_tokens": 4096,
             "messages": [{"role": "user", "content": user_prompt}],
-            "stream": True,
         }
         if system_prompt is not None:
             kwargs["system"] = system_prompt
 
+        input_tokens = 0
+        output_tokens = 0
+
         try:
-            stream = await self._client.messages.create(**kwargs)
+            async with self._client.messages.stream(**kwargs) as s:
+                async for event in s:
+                    if event.type == "message_start":
+                        input_tokens = event.message.usage.input_tokens
+                    elif event.type == "content_block_delta":
+                        yield StreamChunk(
+                            content=event.delta.text,
+                            input_tokens=input_tokens,
+                            output_tokens=output_tokens,
+                            done=False,
+                        )
+                    elif event.type == "message_delta":
+                        output_tokens = event.usage.output_tokens
         except anthropic.AuthenticationError as e:
             raise ProviderError(str(e), provider="anthropic", retryable=False) from e
         except anthropic.RateLimitError as e:
@@ -68,23 +82,6 @@ class AnthropicProvider:
             raise ProviderError(str(e), provider="anthropic", retryable=True) from e
         except anthropic.APIConnectionError as e:
             raise ProviderError(str(e), provider="anthropic", retryable=True) from e
-
-        input_tokens = 0
-        output_tokens = 0
-
-        async with stream as s:
-            async for event in s:
-                if event.type == "message_start":
-                    input_tokens = event.message.usage.input_tokens
-                elif event.type == "content_block_delta":
-                    yield StreamChunk(
-                        content=event.delta.text,
-                        input_tokens=input_tokens,
-                        output_tokens=output_tokens,
-                        done=False,
-                    )
-                elif event.type == "message_delta":
-                    output_tokens = event.usage.output_tokens
 
         yield StreamChunk(
             content="",
