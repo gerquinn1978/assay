@@ -19,16 +19,25 @@ def compute_hash(text: str) -> str:
 
 
 class AuditLogger:
-    """Append-only JSONL audit logger for experiment events."""
+    """Append-only JSONL audit logger for experiment events (S2: buffered)."""
 
     def __init__(self, path: Path) -> None:
         self._path = path
+        self._handle = open(path, "a", encoding="utf-8")  # noqa: SIM115
+
+    def close(self) -> None:
+        """Close the file handle."""
+        if self._handle and not self._handle.closed:
+            self._handle.close()
+
+    def __del__(self) -> None:
+        self.close()
 
     def _write_event(self, event: dict) -> None:
-        """Append a single event as a JSON line."""
+        """Append a single event as a JSON line, flushed immediately."""
         event["timestamp"] = datetime.now(timezone.utc).isoformat()
-        with open(self._path, "a") as f:
-            f.write(json.dumps(event) + "\n")
+        self._handle.write(json.dumps(event) + "\n")
+        self._handle.flush()
 
     def log_experiment_start(self, config_content: str) -> None:
         """Log experiment_start with config hash."""

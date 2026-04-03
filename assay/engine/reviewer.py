@@ -14,11 +14,17 @@ import random
 from dataclasses import dataclass
 from pathlib import Path
 
+import click
+
+from assay.engine.audit import AuditLogger
 from assay.engine.cost import CostTracker
 from assay.engine.dispatcher import dispatch_items
+from assay.engine.progress import format_budget, format_complete, format_progress
 from assay.engine.signals import PauseController
-from assay.engine.state import load_state, save_state
+from assay.engine.state import PhaseStatus, load_state, save_state
+from assay.errors import StateError
 from assay.models import ExperimentConfig, ReviewConfig
+from assay.output.writer import atomic_write_text, _validate_path
 from assay.providers.base import GenerateResult, LLMProvider
 
 logger = logging.getLogger(__name__)
@@ -80,7 +86,7 @@ def _build_review_items(
 
         for original_id, anon_id in sorted(shuffle_mapping.items(), key=lambda x: x[1]):
             artefact_path = artefacts_dir / f"{original_id}.txt"
-            artefact_content = artefact_path.read_text()
+            artefact_content = artefact_path.read_text(encoding="utf-8")
 
             for r in range(1, rc.reviewers_per_artefact + 1):
                 review_id = f"{rc.name}/{anon_id}-r{r}"
@@ -111,11 +117,14 @@ async def run_review(
     ctrl = pause_controller or PauseController()
     state_path = experiment_dir / "state.json"
     state = load_state(state_path)
-    if state is None or state.generate.status != "completed":
-        raise RuntimeError("Generate phase not complete. Run 'generate' first.")
+    if state is None or state.generate.status != PhaseStatus.COMPLETED:
+        raise StateError("Generate phase not complete. Run 'generate' first.")
 
     artefacts_dir = experiment_dir / "artefacts"
     reviews_dir = experiment_dir / "reviews"
+
+    # Audit logger (I1)
+    audit = AuditLogger(experiment_dir / "audit.jsonl")
 
     # Build or restore shuffle mapping
     if state.shuffle_mapping:
@@ -132,7 +141,7 @@ async def run_review(
     work_items = [item for item in all_items if item.review_id not in completed_set]
 
     state.review.total = len(all_items)
-    state.review.status = "running"
+    state.review.status = PhaseStatus.RUNNING
 
     # Cost tracker
     if state.cost:
@@ -167,9 +176,26 @@ async def run_review(
         state.cost = cost_tracker.to_dict()
         save_state(state, state_path)
 
+        # Progress (I2)
+        click.echo(
+            format_progress(
+                phase="review",
+                completed=len(state.review.completed),
+                total=state.review.total,
+                cost_usd=cost_tracker.total_usd,
+            ),
+            err=True,
+        )
+
     async def on_error(item_id: str, error: Exception) -> None:
         state.review.failed[item_id] = str(error)
         save_state(state, state_path)
+        audit.log_error(
+            item_id=item_id,
+            error_type=type(error).__name__,
+            error_message=str(error),
+            retry_count=0,
+        )
 
     dispatch_items_list = [(item.review_id, item.provider_name) for item in work_items]
 
@@ -187,15 +213,49 @@ async def run_review(
 
     # Determine final status
     if info.budget_exceeded:
-        state.review.status = "paused_budget"
+        state.review.status = PhaseStatus.PAUSED_BUDGET
+        click.echo(
+            format_budget(
+                phase="review",
+                completed=len(state.review.completed),
+                total=state.review.total,
+                cost_usd=cost_tracker.total_usd,
+                budget_limit=config.budget_limit or 0,
+            ),
+            err=True,
+        )
     elif info.paused or info.stopped:
-        state.review.status = "paused_user"
+        state.review.status = PhaseStatus.PAUSED_USER
     elif len(state.review.completed) == len(all_items):
-        state.review.status = "completed"
+        state.review.status = PhaseStatus.COMPLETED
+        total_input = sum(
+            int(p.get("input_tokens", 0))
+            for p in cost_tracker.to_dict().get("providers", {}).values()
+        )
+        total_output = sum(
+            int(p.get("output_tokens", 0))
+            for p in cost_tracker.to_dict().get("providers", {}).values()
+        )
+        click.echo(
+            format_complete(
+                phase="review",
+                total_items=len(all_items),
+                total_cost_usd=cost_tracker.total_usd,
+                total_input_tokens=total_input,
+                total_output_tokens=total_output,
+            ),
+            err=True,
+        )
+        audit.log_phase_complete(
+            phase="review",
+            total_items=len(all_items),
+            total_cost_usd=cost_tracker.total_usd,
+            total_tokens=total_input + total_output,
+        )
     elif state.review.failed:
-        state.review.status = "paused_error"
+        state.review.status = PhaseStatus.PAUSED_ERROR
     else:
-        state.review.status = "paused_user"
+        state.review.status = PhaseStatus.PAUSED_USER
 
     state.cost = cost_tracker.to_dict()
     save_state(state, state_path)
@@ -207,10 +267,11 @@ async def run_review(
 
 
 def _write_review(reviews_dir: Path, item: _ReviewItem, content: str) -> Path:
-    """Write a review file using anonymised ID."""
+    """Write a review file using anonymised ID with path validation (C2)."""
     review_config_dir = reviews_dir / item.review_config_name
     review_config_dir.mkdir(parents=True, exist_ok=True)
     filename = f"{item.anonymised_id}-r{item.reviewer_num}.txt"
     path = review_config_dir / filename
-    path.write_text(content)
+    _validate_path(path, review_config_dir)
+    atomic_write_text(path, content)
     return path

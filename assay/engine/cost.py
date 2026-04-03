@@ -6,22 +6,23 @@ accumulates costs across calls, and enforces optional budget limits.
 
 from __future__ import annotations
 
+import math
+from importlib import resources
+from typing import Any
+
+import yaml
+
 from assay.errors import BudgetExceededError
 from assay.providers.base import GenerateResult
 
-# Pricing per 1M tokens (USD)
-PRICING: dict[str, dict[str, dict[str, float]]] = {
-    "anthropic": {
-        "claude-sonnet-4-6": {"input": 3.0, "output": 15.0},
-        "claude-opus-4-6": {"input": 15.0, "output": 75.0},
-    },
-    "openai": {
-        "gpt-4o": {"input": 2.5, "output": 10.0},
-    },
-    "google": {
-        "gemini-2.5-pro": {"input": 1.25, "output": 10.0},
-    },
-}
+
+def _load_pricing() -> dict[str, dict[str, dict[str, float]]]:
+    """Load pricing from YAML data file (I5)."""
+    pricing_file = resources.files("assay.data").joinpath("pricing.yaml")
+    return yaml.safe_load(pricing_file.read_text(encoding="utf-8"))
+
+
+PRICING: dict[str, dict[str, dict[str, float]]] = _load_pricing()
 
 
 def calculate_cost(result: GenerateResult) -> float:
@@ -79,7 +80,16 @@ class CostTracker:
                 limit=self._budget_limit,
             )
 
-    def to_dict(self) -> dict:
+    def record_and_check(self, result: GenerateResult) -> None:
+        """Record cost and check budget atomically (C3).
+
+        No await between record and check — atomic in asyncio's
+        cooperative multitasking model.
+        """
+        self.record(result)
+        self.check_budget()
+
+    def to_dict(self) -> dict[str, Any]:
         """Serialize to a dict for state persistence."""
         return {
             "total_usd": self._total_usd,
@@ -87,10 +97,16 @@ class CostTracker:
         }
 
     @classmethod
-    def from_dict(cls, data: dict, budget_limit: float | None = None) -> CostTracker:
-        """Restore from a persisted state dict."""
+    def from_dict(cls, data: dict[str, Any], budget_limit: float | None = None) -> CostTracker:
+        """Restore from a persisted state dict.
+
+        Validates total_usd is non-negative and finite (I7).
+        """
         tracker = cls(budget_limit=budget_limit)
-        tracker._total_usd = data.get("total_usd", 0.0)
+        total = data.get("total_usd", 0.0)
+        if not isinstance(total, (int, float)) or total < 0 or not math.isfinite(total):
+            raise ValueError(f"Invalid total_usd in state: {total}")
+        tracker._total_usd = total
         for name, provider_data in data.get("providers", {}).items():
             tracker._providers[name] = dict(provider_data)
         return tracker

@@ -12,10 +12,14 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
+import click
+
+from assay.engine.audit import AuditLogger
 from assay.engine.cost import CostTracker
 from assay.engine.dispatcher import dispatch_items
+from assay.engine.progress import format_budget, format_complete, format_pause, format_progress
 from assay.engine.signals import PauseController
-from assay.engine.state import ExperimentState, load_state, save_state
+from assay.engine.state import ExperimentState, PhaseStatus, load_state, save_state
 from assay.models import ExperimentConfig
 from assay.output.writer import create_experiment_dir, write_artefact
 from assay.providers.base import GenerateResult, LLMProvider
@@ -102,11 +106,15 @@ async def run_generate(
         state_path = exp_dir / "state.json"
         state = ExperimentState(experiment_id=exp_dir.name)
 
+    # Write .last-experiment pointer (I6)
+    pointer_path = output_base / ".last-experiment"
+    pointer_path.write_text(exp_dir.name, encoding="utf-8")
+
     artefacts_dir = exp_dir / "artefacts"
     all_work_items = _build_work_items(config)
 
     state.generate.total = len(all_work_items)
-    state.generate.status = "running"
+    state.generate.status = PhaseStatus.RUNNING
     work_items = _filter_work_items(all_work_items, state)
 
     # Initialise cost tracker (restore from state on resume)
@@ -114,6 +122,10 @@ async def run_generate(
         cost_tracker = CostTracker.from_dict(state.cost, budget_limit=config.budget_limit)
     else:
         cost_tracker = CostTracker(budget_limit=config.budget_limit)
+
+    # Audit logger (I1)
+    audit = AuditLogger(exp_dir / "audit.jsonl")
+    audit.log_experiment_start(config_path.read_text(encoding="utf-8"))
 
     # Build item-id-to-work-item lookup for process_fn
     work_lookup = {item.artefact_id: item for item in work_items}
@@ -141,9 +153,26 @@ async def run_generate(
         state.cost = cost_tracker.to_dict()
         save_state(state, state_path)
 
+        # Progress (I2)
+        click.echo(
+            format_progress(
+                phase="generate",
+                completed=len(state.generate.completed),
+                total=state.generate.total,
+                cost_usd=cost_tracker.total_usd,
+            ),
+            err=True,
+        )
+
     async def on_error(item_id: str, error: Exception) -> None:
         state.generate.failed[item_id] = str(error)
         save_state(state, state_path)
+        audit.log_error(
+            item_id=item_id,
+            error_type=type(error).__name__,
+            error_message=str(error),
+            retry_count=0,
+        )
 
     dispatch_items_list = [(item.artefact_id, item.provider_name) for item in work_items]
 
@@ -161,15 +190,59 @@ async def run_generate(
 
     # Determine final status
     if info.budget_exceeded:
-        state.generate.status = "paused_budget"
+        state.generate.status = PhaseStatus.PAUSED_BUDGET
+        click.echo(
+            format_budget(
+                phase="generate",
+                completed=len(state.generate.completed),
+                total=state.generate.total,
+                cost_usd=cost_tracker.total_usd,
+                budget_limit=config.budget_limit or 0,
+            ),
+            err=True,
+        )
     elif info.paused or info.stopped:
-        state.generate.status = "paused_user"
+        state.generate.status = PhaseStatus.PAUSED_USER
+        click.echo(
+            format_pause(
+                phase="generate",
+                completed=len(state.generate.completed),
+                total=state.generate.total,
+                cost_usd=cost_tracker.total_usd,
+            ),
+            err=True,
+        )
     elif len(state.generate.completed) == len(all_work_items):
-        state.generate.status = "completed"
+        state.generate.status = PhaseStatus.COMPLETED
+        # Get total tokens from cost tracker dict
+        total_input = sum(
+            int(p.get("input_tokens", 0))
+            for p in cost_tracker.to_dict().get("providers", {}).values()
+        )
+        total_output = sum(
+            int(p.get("output_tokens", 0))
+            for p in cost_tracker.to_dict().get("providers", {}).values()
+        )
+        click.echo(
+            format_complete(
+                phase="generate",
+                total_items=len(all_work_items),
+                total_cost_usd=cost_tracker.total_usd,
+                total_input_tokens=total_input,
+                total_output_tokens=total_output,
+            ),
+            err=True,
+        )
+        audit.log_phase_complete(
+            phase="generate",
+            total_items=len(all_work_items),
+            total_cost_usd=cost_tracker.total_usd,
+            total_tokens=total_input + total_output,
+        )
     elif state.generate.failed:
-        state.generate.status = "paused_error"
+        state.generate.status = PhaseStatus.PAUSED_ERROR
     else:
-        state.generate.status = "paused_user"
+        state.generate.status = PhaseStatus.PAUSED_USER
 
     state.cost = cost_tracker.to_dict()
     save_state(state, state_path)

@@ -7,6 +7,8 @@ Signal wiring (SIGINT/SIGTERM) is handled separately at the CLI level —
 this module provides the coordination primitive only.
 """
 
+from __future__ import annotations
+
 import asyncio
 
 
@@ -16,13 +18,21 @@ class PauseController:
     The generator dispatch loop checks `is_paused` or `is_stopped` before
     dispatching each new task. In-flight tasks complete naturally on pause;
     on stop, the caller cancels the TaskGroup.
+
+    Event creation is deferred to first use to avoid requiring a running
+    event loop at construction time (C7).
     """
 
     def __init__(self) -> None:
         self._paused = False
         self._stopped = False
-        self._pause_event = asyncio.Event()
-        self._pause_event.set()  # not paused initially — event is "clear to proceed"
+        self._pause_event: asyncio.Event | None = None
+
+    def _get_event(self) -> asyncio.Event:
+        if self._pause_event is None:
+            self._pause_event = asyncio.Event()
+            self._pause_event.set()  # not paused initially
+        return self._pause_event
 
     @property
     def is_paused(self) -> bool:
@@ -35,19 +45,22 @@ class PauseController:
     def pause(self) -> None:
         """Signal a graceful pause. In-flight calls complete, no new ones start."""
         self._paused = True
-        self._pause_event.clear()
+        if self._pause_event is not None:
+            self._pause_event.clear()
 
     def stop(self) -> None:
         """Signal an immediate stop. Caller should cancel in-flight tasks."""
         self._stopped = True
-        self._pause_event.clear()
+        if self._pause_event is not None:
+            self._pause_event.clear()
 
     def resume(self) -> None:
         """Clear the pause state and allow dispatch to continue."""
         self._paused = False
         self._stopped = False
-        self._pause_event.set()
+        if self._pause_event is not None:
+            self._pause_event.set()
 
     async def wait_if_paused(self) -> None:
         """Block until the pause is cleared (used for programmatic resume)."""
-        await self._pause_event.wait()
+        await self._get_event().wait()

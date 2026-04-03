@@ -5,25 +5,40 @@ enabling pause/resume across process boundaries. Writes use the
 write-to-temp-then-rename pattern (ADR-004) to prevent corruption on crash.
 """
 
+from __future__ import annotations
+
 import json
 import os
 import tempfile
 from dataclasses import dataclass, field
+from enum import StrEnum
 from pathlib import Path
+from typing import Any
 
 from assay.errors import StateError
+
+
+class PhaseStatus(StrEnum):
+    """Valid statuses for experiment phases (I4)."""
+
+    NOT_STARTED = "not_started"
+    RUNNING = "running"
+    PAUSED_USER = "paused_user"
+    PAUSED_BUDGET = "paused_budget"
+    PAUSED_ERROR = "paused_error"
+    COMPLETED = "completed"
 
 
 @dataclass
 class PhaseState:
     """State for a single experiment phase (generate or review)."""
 
-    status: str = "not_started"
+    status: str = PhaseStatus.NOT_STARTED
     completed: list[str] = field(default_factory=list)
     failed: dict[str, str] = field(default_factory=dict)
     total: int = 0
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "status": self.status,
             "completed": list(self.completed),
@@ -32,9 +47,9 @@ class PhaseState:
         }
 
     @classmethod
-    def from_dict(cls, d: dict) -> "PhaseState":
+    def from_dict(cls, d: dict[str, Any]) -> PhaseState:
         return cls(
-            status=d.get("status", "not_started"),
+            status=d.get("status", PhaseStatus.NOT_STARTED),
             completed=list(d.get("completed", [])),
             failed=dict(d.get("failed", {})),
             total=d.get("total", 0),
@@ -48,10 +63,10 @@ class ExperimentState:
     experiment_id: str
     generate: PhaseState = field(default_factory=PhaseState)
     review: PhaseState = field(default_factory=PhaseState)
-    cost: dict = field(default_factory=dict)
+    cost: dict[str, Any] = field(default_factory=dict)
     shuffle_mapping: dict[str, str] = field(default_factory=dict)
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "experiment_id": self.experiment_id,
             "generate": self.generate.to_dict(),
@@ -61,7 +76,7 @@ class ExperimentState:
         }
 
     @classmethod
-    def from_dict(cls, d: dict) -> "ExperimentState":
+    def from_dict(cls, d: dict[str, Any]) -> ExperimentState:
         if "experiment_id" not in d:
             raise StateError("State file missing required field: experiment_id")
         return cls(
@@ -82,10 +97,11 @@ def save_state(state: ExperimentState, path: Path) -> None:
     data = state.to_dict()
     fd, tmp_path = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
     try:
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
-        os.rename(tmp_path, str(path))
+        Path(tmp_path).replace(path)
     except BaseException:
+        # fd already closed by os.fdopen context manager
         try:
             os.unlink(tmp_path)
         except OSError:
@@ -102,7 +118,7 @@ def load_state(path: Path) -> ExperimentState | None:
     if not path.exists():
         return None
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, ValueError) as e:
         raise StateError(f"Corrupt state file {path}: {e}") from e
     return ExperimentState.from_dict(data)

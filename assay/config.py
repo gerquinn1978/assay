@@ -66,7 +66,7 @@ def _parse_config(raw: dict) -> ExperimentConfig:
             for f in raw_score.get("fields", [])
         ]
         score_format = ScoreFormat(
-            fields=score_fields,
+            fields=tuple(score_fields),
             header=raw_score.get("header", "SCORES:"),
         )
 
@@ -77,8 +77,8 @@ def _parse_config(raw: dict) -> ExperimentConfig:
             default_model=raw["default_model"],
             budget_limit=raw.get("budget_limit"),
             max_retries=raw.get("max_retries", 3),
-            producer_groups=producer_groups,
-            review_configs=review_configs,
+            producer_groups=tuple(producer_groups),
+            review_configs=tuple(review_configs),
             score_format=score_format,
             concurrency=raw.get("concurrency", {}),
         )

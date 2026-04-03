@@ -13,7 +13,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from assay.engine.state import load_state
+from assay.engine.state import PhaseStatus, load_state
+from assay.errors import StateError
 from assay.models import ExperimentConfig, ScoreFormat
 
 logger = logging.getLogger(__name__)
@@ -50,10 +51,8 @@ def _write_scores_csv(
     shuffle_mapping: dict[str, str],
 ) -> int:
     """Write a scores CSV for one review config. Returns row count."""
-    # Collect all anonymised IDs from the shuffle mapping
     anon_ids = sorted(set(shuffle_mapping.values()))
 
-    # Determine reviewer numbers from files
     config_dir = review_dir / review_config_name
     if not config_dir.exists():
         logger.warning("Review directory not found: %s", config_dir)
@@ -63,14 +62,17 @@ def _write_scores_csv(
     rows: list[dict[str, str]] = []
 
     for anon_id in anon_ids:
-        # Find all review files for this artefact
         review_files = sorted(config_dir.glob(f"{anon_id}-r*.txt"))
         for review_file in review_files:
-            # Extract reviewer number from filename: artefact-001-r1.txt -> 1
             stem = review_file.stem  # artefact-001-r1
-            reviewer_num = stem.split("-r")[-1]
+            # Strict reviewer number validation (I11)
+            m = re.fullmatch(r"(artefact-\d{3})-r(\d+)", stem)
+            if m is None:
+                logger.warning("Unexpected review filename: %s", review_file.name)
+                continue
+            reviewer_num = m.group(2)
 
-            content = review_file.read_text()
+            content = review_file.read_text(encoding="utf-8")
             scores = parse_scores(content, score_format)
 
             row: dict[str, str] = {
@@ -82,9 +84,8 @@ def _write_scores_csv(
                 row[fname] = str(val) if val is not None else ""
             rows.append(row)
 
-    # Write CSV
     columns = ["artefact", "reviewer"] + field_names
-    with open(csv_path, "w", newline="") as f:
+    with csv_path.open("w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=columns)
         writer.writeheader()
         writer.writerows(rows)
@@ -96,19 +97,14 @@ def _write_group_mapping_csv(
     csv_path: Path,
     shuffle_mapping: dict[str, str],
 ) -> None:
-    """Write group mapping CSV from shuffle mapping.
-
-    Maps anonymised_id to group name (extracted from original_id prefix).
-    """
+    """Write group mapping CSV from shuffle mapping."""
     rows: list[dict[str, str]] = []
     for original_id, anon_id in sorted(shuffle_mapping.items(), key=lambda x: x[1]):
-        # Original ID format: "{group_name}-{nn}" -> extract group name
-        # Handle group names with hyphens: everything except the last -NN segment
         parts = original_id.rsplit("-", 1)
         group_name = parts[0]
         rows.append({"anonymised_id": anon_id, "group": group_name})
 
-    with open(csv_path, "w", newline="") as f:
+    with csv_path.open("w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=["anonymised_id", "group"])
         writer.writeheader()
         writer.writerows(rows)
@@ -123,9 +119,9 @@ def run_extract(
     state = load_state(state_path)
 
     if state is None:
-        raise RuntimeError(f"No state file found at {state_path}")
-    if state.review.status != "completed":
-        raise RuntimeError(f"Review phase not complete (status: {state.review.status})")
+        raise StateError(f"No state file found at {state_path}")
+    if state.review.status != PhaseStatus.COMPLETED:
+        raise StateError(f"Review phase not complete (status: {state.review.status})")
 
     reviews_dir = experiment_dir / "reviews"
     results_dir = experiment_dir / "results"
@@ -133,7 +129,6 @@ def run_extract(
 
     shuffle_mapping = state.shuffle_mapping
 
-    # Write scores CSV(s)
     scores_files: list[Path] = []
     multiple_configs = len(config.review_configs) > 1
 
@@ -149,7 +144,6 @@ def run_extract(
         scores_files.append(csv_path)
         logger.info("Wrote %d rows to %s", row_count, csv_path)
 
-    # Write group mapping CSV
     group_mapping_path = results_dir / "group-mapping.csv"
     _write_group_mapping_csv(group_mapping_path, shuffle_mapping)
     logger.info("Wrote group mapping to %s", group_mapping_path)

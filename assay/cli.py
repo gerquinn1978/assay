@@ -4,12 +4,23 @@ from pathlib import Path
 import click
 
 from assay.config import load_config
-from assay.errors import ConfigError
+from assay.errors import ConfigError, StateError
+from assay.providers.factory import create_providers
 
 
 def _find_experiment_dir(config_path: Path) -> Path | None:
-    """Find the most recent experiment directory for this config."""
+    """Find the most recent experiment directory for this config.
+
+    Checks .last-experiment pointer first (I6), then falls back to glob.
+    """
     output_dir = config_path.parent
+    pointer = output_dir / ".last-experiment"
+    if pointer.exists():
+        name = pointer.read_text(encoding="utf-8").strip()
+        candidate = output_dir / name
+        if candidate.is_dir() and (candidate / "state.json").exists():
+            return candidate
+
     exp_dirs = sorted(output_dir.glob("*-*-*"), reverse=True)
     for d in exp_dirs:
         if d.is_dir() and (d / "state.json").exists():
@@ -17,9 +28,8 @@ def _find_experiment_dir(config_path: Path) -> Path | None:
     return None
 
 
-def _create_providers(config) -> dict:
-    """Create provider instances from config. Returns provider map."""
-    providers = {}
+def _get_needed_providers(config) -> set[str]:
+    """Collect all provider names needed by the config."""
     needed = {config.default_provider}
     for pg in config.producer_groups:
         if pg.provider:
@@ -27,22 +37,7 @@ def _create_providers(config) -> dict:
     for rc in config.review_configs:
         if rc.provider:
             needed.add(rc.provider)
-
-    for name in needed:
-        if name == "anthropic":
-            from assay.providers.anthropic import AnthropicProvider
-
-            providers[name] = AnthropicProvider()
-        elif name == "openai":
-            from assay.providers.openai import OpenAIProvider
-
-            providers[name] = OpenAIProvider()
-        elif name == "google":
-            from assay.providers.google import GoogleProvider
-
-            providers[name] = GoogleProvider()
-
-    return providers
+    return needed
 
 
 @click.group()
@@ -74,7 +69,7 @@ def generate(config: str, resume: bool) -> None:
             raise SystemExit(1)
         click.echo(f"Resuming from {resume_dir.name}")
 
-    providers = _create_providers(cfg)
+    providers = create_providers(_get_needed_providers(cfg))
 
     from assay.engine.generator import run_generate
 
@@ -105,13 +100,13 @@ def review(config: str, resume: bool) -> None:
         click.echo("No experiment directory found. Run 'generate' first.", err=True)
         raise SystemExit(1)
 
-    providers = _create_providers(cfg)
+    providers = create_providers(_get_needed_providers(cfg))
 
     from assay.engine.reviewer import run_review
 
     try:
         result = asyncio.run(run_review(cfg, providers, exp_dir))
-    except RuntimeError as e:
+    except StateError as e:
         click.echo(str(e), err=True)
         raise SystemExit(1)
 
@@ -140,7 +135,7 @@ def extract(config: str) -> None:
 
     try:
         result = run_extract(cfg, exp_dir)
-    except RuntimeError as e:
+    except (StateError, RuntimeError) as e:
         click.echo(str(e), err=True)
         raise SystemExit(1)
 
