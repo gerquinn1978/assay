@@ -2,13 +2,18 @@ import asyncio
 from dataclasses import dataclass
 from pathlib import Path
 
+import logging
+
 from assay.engine.cost import CostTracker
+from assay.engine.retry import classify_error, is_content_error, with_retry
 from assay.engine.signals import PauseController
 from assay.engine.state import ExperimentState, load_state, save_state
-from assay.errors import BudgetExceededError
+from assay.errors import BudgetExceededError, ContentError, ProviderError
 from assay.models import ExperimentConfig
 from assay.output.writer import create_experiment_dir, write_artefact
 from assay.providers.base import LLMProvider
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -139,11 +144,44 @@ async def run_generate(
             # Re-check after acquiring semaphore (may have waited)
             if ctrl.is_paused or ctrl.is_stopped or budget_exceeded:
                 return
-            result = await provider.generate(
-                model=item.model,
-                system_prompt=item.system_prompt,
-                user_prompt=item.user_prompt,
-            )
+
+            try:
+                # API retry with exponential backoff
+                async def call_provider():
+                    return await provider.generate(
+                        model=item.model,
+                        system_prompt=item.system_prompt,
+                        user_prompt=item.user_prompt,
+                    )
+
+                result = await with_retry(
+                    call_provider,
+                    max_retries=config.max_retries,
+                    item_id=item.artefact_id,
+                )
+
+                # Content error: single retry, no backoff (EP-11)
+                if is_content_error(result):
+                    error_type = classify_error(result)
+                    logger.warning(
+                        "%s: content error (%s), retrying once",
+                        item.artefact_id,
+                        error_type,
+                    )
+                    result = await call_provider()
+                    if is_content_error(result):
+                        raise ContentError(
+                            f"{item.artefact_id}: content error after retry",
+                            artefact_id=item.artefact_id,
+                            failure_type=classify_error(result),
+                        )
+
+            except (ProviderError, ContentError) as e:
+                # Record failure and continue to next item
+                state.generate.failed[item.artefact_id] = str(e)
+                save_state(state, state_path)
+                logger.warning("%s: failed — %s", item.artefact_id, e)
+                return
 
             # Record cost and check budget
             cost_tracker.record(result)
@@ -191,6 +229,8 @@ async def run_generate(
         state.generate.status = "paused_user"
     elif len(state.generate.completed) == len(all_work_items):
         state.generate.status = "completed"
+    elif state.generate.failed:
+        state.generate.status = "paused_error"
     else:
         state.generate.status = "paused_user"
 
