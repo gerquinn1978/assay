@@ -15,9 +15,9 @@ import click
 
 from assay.engine.audit import AuditLogger
 from assay.engine.cost import CostTracker, provisional_cost
-from assay.engine.dispatcher import collect_stream, dispatch_items
+from assay.engine.dispatcher import collect_stream, dispatch_items, resolve_phase_status
+from assay.engine.progress import format_progress
 from assay.errors import BudgetExceededError
-from assay.engine.progress import format_budget, format_complete, format_pause, format_progress
 from assay.engine.signals import PauseController
 from assay.engine.state import ExperimentState, PhaseStatus, load_state, save_state
 from assay.models import ExperimentConfig
@@ -70,10 +70,26 @@ def _build_work_items(config: ExperimentConfig) -> list[_WorkItem]:
 def _filter_work_items(
     items: list[_WorkItem],
     state: ExperimentState,
+    artefacts_dir: Path,
 ) -> list[_WorkItem]:
-    """Filter out completed items and prioritise failed items for retry."""
+    """Filter out completed items and prioritise failed items for retry.
+
+    Also recovers items whose artefact file was written but state was not
+    persisted (e.g. disk-full during save_state after write_artefact).
+    """
     completed = set(state.generate.completed)
     failed = set(state.generate.failed.keys())
+
+    # Recovery: if an artefact file exists but the item is not in completed,
+    # the prior run wrote the file but crashed before persisting state.
+    # Add it to completed to avoid re-requesting from the LLM.
+    for item in items:
+        if item.artefact_id not in completed:
+            artefact_path = artefacts_dir / f"{item.artefact_id}.txt"
+            if artefact_path.exists():
+                state.generate.completed.append(item.artefact_id)
+                completed.add(item.artefact_id)
+                state.generate.failed.pop(item.artefact_id, None)
 
     remaining = [item for item in items if item.artefact_id not in completed]
 
@@ -115,7 +131,10 @@ async def run_generate(
 
     state.generate.total = len(all_work_items)
     state.generate.status = PhaseStatus.RUNNING
-    work_items = _filter_work_items(all_work_items, state)
+    # Persist artefact→group mapping so extractor doesn't need to parse IDs
+    if not state.artefact_groups:
+        state.artefact_groups = {item.artefact_id: item.group_name for item in all_work_items}
+    work_items = _filter_work_items(all_work_items, state, artefacts_dir)
 
     # Initialise cost tracker (restore from state on resume)
     if state.cost:
@@ -138,7 +157,7 @@ async def run_generate(
     ) -> GenerateResult:
         item = work_lookup[item_id]
         if config.streaming:
-            stream = await provider.generate_stream(
+            stream = provider.generate_stream(
                 model=item.model,
                 system_prompt=item.system_prompt,
                 user_prompt=item.user_prompt,
@@ -217,51 +236,16 @@ async def run_generate(
     )
 
     # Determine final status
-    if info.budget_exceeded:
-        state.generate.status = PhaseStatus.PAUSED_BUDGET
-        click.echo(
-            format_budget(
-                phase="generate",
-                completed=len(state.generate.completed),
-                total=state.generate.total,
-                cost_usd=cost_tracker.total_usd,
-                budget_limit=config.budget_limit or 0,
-            ),
-            err=True,
-        )
-    elif info.paused or info.stopped:
-        state.generate.status = PhaseStatus.PAUSED_USER
-        click.echo(
-            format_pause(
-                phase="generate",
-                completed=len(state.generate.completed),
-                total=state.generate.total,
-                cost_usd=cost_tracker.total_usd,
-            ),
-            err=True,
-        )
-    elif len(state.generate.completed) == len(all_work_items):
-        state.generate.status = PhaseStatus.COMPLETED
-        click.echo(
-            format_complete(
-                phase="generate",
-                total_items=len(all_work_items),
-                total_cost_usd=cost_tracker.total_usd,
-                total_input_tokens=cost_tracker.total_input_tokens,
-                total_output_tokens=cost_tracker.total_output_tokens,
-            ),
-            err=True,
-        )
-        audit.log_phase_complete(
-            phase="generate",
-            total_items=len(all_work_items),
-            total_cost_usd=cost_tracker.total_usd,
-            total_tokens=cost_tracker.total_tokens,
-        )
-    elif state.generate.failed:
-        state.generate.status = PhaseStatus.PAUSED_ERROR
-    else:
-        state.generate.status = PhaseStatus.PAUSED_USER
+    resolve_phase_status(
+        info=info,
+        phase_state=state.generate,
+        phase="generate",
+        total_items=len(all_work_items),
+        cost_tracker=cost_tracker,
+        budget_limit=config.budget_limit,
+        audit=audit,
+        echo=lambda msg: click.echo(msg, err=True),
+    )
 
     state.cost = cost_tracker.to_dict()
     save_state(state, state_path)

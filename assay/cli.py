@@ -40,7 +40,6 @@ def _find_experiment_dir(config_path: Path) -> Path | None:
     return None
 
 
-
 def _load_env() -> None:
     """Load .env from cwd and report which keys were set (not the values)."""
     env_path = Path.cwd() / ".env"

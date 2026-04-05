@@ -31,14 +31,19 @@ class OpenAIProvider:
         except openai.RateLimitError as e:
             raise ProviderError(str(e), provider="openai", retryable=True) from e
         except openai.APIStatusError as e:
-            raise ProviderError(str(e), provider="openai", retryable=True) from e
+            retryable = e.status_code in (429, 500, 502, 503)
+            raise ProviderError(str(e), provider="openai", retryable=retryable) from e
         except openai.APIConnectionError as e:
             raise ProviderError(str(e), provider="openai", retryable=True) from e
 
+        content = response.choices[0].message.content or "" if response.choices else ""
+        input_tokens = response.usage.prompt_tokens if response.usage else 0
+        output_tokens = response.usage.completion_tokens if response.usage else 0
+
         return GenerateResult(
-            content=response.choices[0].message.content or "",
-            input_tokens=response.usage.prompt_tokens,
-            output_tokens=response.usage.completion_tokens,
+            content=content,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
             model=response.model,
             provider="openai",
         )
@@ -66,7 +71,8 @@ class OpenAIProvider:
         except openai.RateLimitError as e:
             raise ProviderError(str(e), provider="openai", retryable=True) from e
         except openai.APIStatusError as e:
-            raise ProviderError(str(e), provider="openai", retryable=True) from e
+            retryable = e.status_code in (429, 500, 502, 503)
+            raise ProviderError(str(e), provider="openai", retryable=retryable) from e
         except openai.APIConnectionError as e:
             raise ProviderError(str(e), provider="openai", retryable=True) from e
 

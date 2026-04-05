@@ -36,7 +36,6 @@ class AuditLogger:
     def __exit__(self, *exc: object) -> None:
         self.close()
 
-
     def _write_event(self, event: dict) -> None:
         """Append a single event as a JSON line, flushed immediately."""
         event["timestamp"] = datetime.now(timezone.utc).isoformat()
@@ -51,8 +50,6 @@ class AuditLogger:
                 "config_hash": compute_hash(config_content),
             }
         )
-
-
 
     def log_pause(self, *, reason: str, progress: int) -> None:
         """Log a pause event."""

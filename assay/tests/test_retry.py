@@ -3,7 +3,6 @@
 Test cases: TC-EP-10-01, -02, TC-EP-11-01, -02, -03
 """
 
-import asyncio
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -151,7 +150,9 @@ async def test_retry_aborts_on_pause_during_backoff():
     with patch("assay.engine.retry.asyncio.sleep", new_callable=AsyncMock):
         with pytest.raises(ProviderError, match="rate limit"):
             await with_retry(
-                fn, max_retries=5, item_id="test-pause",
+                fn,
+                max_retries=5,
+                item_id="test-pause",
                 pause_check=pause_after_first,
             )
 

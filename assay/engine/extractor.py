@@ -96,12 +96,12 @@ def _write_scores_csv(
 def _write_group_mapping_csv(
     csv_path: Path,
     shuffle_mapping: dict[str, str],
+    artefact_groups: dict[str, str],
 ) -> None:
-    """Write group mapping CSV from shuffle mapping."""
+    """Write group mapping CSV from shuffle mapping and explicit group data."""
     rows: list[dict[str, str]] = []
     for original_id, anon_id in sorted(shuffle_mapping.items(), key=lambda x: x[1]):
-        parts = original_id.rsplit("-", 1)
-        group_name = parts[0]
+        group_name = artefact_groups.get(original_id, original_id.rsplit("-", 1)[0])
         rows.append({"anonymised_id": anon_id, "group": group_name})
 
     with csv_path.open("w", newline="", encoding="utf-8") as f:
@@ -145,7 +145,7 @@ def run_extract(
         logger.info("Wrote %d rows to %s", row_count, csv_path)
 
     group_mapping_path = results_dir / "group-mapping.csv"
-    _write_group_mapping_csv(group_mapping_path, shuffle_mapping)
+    _write_group_mapping_csv(group_mapping_path, shuffle_mapping, state.artefact_groups)
     logger.info("Wrote group mapping to %s", group_mapping_path)
 
     return ExtractResult(

@@ -128,8 +128,15 @@ def _validate_config(config: ExperimentConfig) -> None:
             or config.budget_limit <= 0
             or not math.isfinite(config.budget_limit)
         ):
-            errors.append(f"budget_limit must be a positive finite number, got {config.budget_limit!r}")
-    if isinstance(config.max_retries, bool) or not isinstance(config.max_retries, int) or config.max_retries < 0 or config.max_retries > 10:
+            errors.append(
+                f"budget_limit must be a positive finite number, got {config.budget_limit!r}"
+            )
+    if (
+        isinstance(config.max_retries, bool)
+        or not isinstance(config.max_retries, int)
+        or config.max_retries < 0
+        or config.max_retries > 10
+    ):
         errors.append(f"max_retries must be an integer 0-10, got {config.max_retries!r}")
     if (
         isinstance(config.timeout, bool)

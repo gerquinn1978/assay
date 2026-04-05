@@ -72,6 +72,7 @@ def test_validate_path_rejects_escape(tmp_path):
 def test_cost_tracker_rejects_negative_total():
     """CostTracker.from_dict rejects negative total_usd (I7)."""
     from assay.errors import StateError
+
     with pytest.raises(StateError, match="Invalid total_usd"):
         CostTracker.from_dict({"total_usd": -1.0})
 
@@ -79,6 +80,7 @@ def test_cost_tracker_rejects_negative_total():
 def test_cost_tracker_rejects_inf_total():
     """CostTracker.from_dict rejects infinite total_usd (I7)."""
     from assay.errors import StateError
+
     with pytest.raises(StateError, match="Invalid total_usd"):
         CostTracker.from_dict({"total_usd": float("inf")})
 
@@ -86,6 +88,7 @@ def test_cost_tracker_rejects_inf_total():
 def test_cost_tracker_rejects_nan_total():
     """CostTracker.from_dict rejects NaN total_usd (I7)."""
     from assay.errors import StateError
+
     with pytest.raises(StateError, match="Invalid total_usd"):
         CostTracker.from_dict({"total_usd": float("nan")})
 

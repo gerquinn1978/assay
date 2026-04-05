@@ -6,7 +6,6 @@ Test cases: TC-AU-1-01, -02, -03, TC-AU-2-01, -02, TC-AU-3-01,
 
 import hashlib
 import json
-from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -37,8 +36,6 @@ def test_experiment_start_records_config_hash(tmp_path):
     assert events[0]["event"] == "experiment_start"
     assert events[0]["config_hash"] == expected_hash
     assert "timestamp" in events[0]
-
-
 
 
 # --- append-only ---

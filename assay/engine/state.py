@@ -79,15 +79,19 @@ class ExperimentState:
     review: PhaseState = field(default_factory=PhaseState)
     cost: dict[str, Any] = field(default_factory=dict)
     shuffle_mapping: dict[str, str] = field(default_factory=dict)
+    artefact_groups: dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        d: dict[str, Any] = {
             "experiment_id": self.experiment_id,
             "generate": self.generate.to_dict(),
             "review": self.review.to_dict(),
             "cost": dict(self.cost),
             "shuffle_mapping": dict(self.shuffle_mapping),
         }
+        if self.artefact_groups:
+            d["artefact_groups"] = dict(self.artefact_groups)
+        return d
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> ExperimentState:
@@ -99,12 +103,16 @@ class ExperimentState:
         shuffle = d.get("shuffle_mapping", {})
         if not all(isinstance(k, str) and isinstance(v, str) for k, v in shuffle.items()):
             raise StateError("shuffle_mapping must contain only string keys and values")
+        artefact_groups = d.get("artefact_groups", {})
+        if not all(isinstance(k, str) and isinstance(v, str) for k, v in artefact_groups.items()):
+            raise StateError("artefact_groups must contain only string keys and values")
         return cls(
             experiment_id=exp_id,
             generate=PhaseState.from_dict(d.get("generate", {})),
             review=PhaseState.from_dict(d.get("review", {})),
             cost=d.get("cost", {}),
             shuffle_mapping=shuffle,
+            artefact_groups=artefact_groups,
         )
 
 

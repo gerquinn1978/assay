@@ -59,7 +59,9 @@ def provisional_cost(provider: str, model: str, input_tokens: int, output_tokens
     model_pricing = PRICING.get(provider, {}).get(model)
     if model_pricing is None:
         return 0.0
-    return (input_tokens * model_pricing["input"] + output_tokens * model_pricing["output"]) / 1_000_000
+    return (
+        input_tokens * model_pricing["input"] + output_tokens * model_pricing["output"]
+    ) / 1_000_000
 
 
 class CostTracker:
@@ -146,7 +148,12 @@ class CostTracker:
         """
         tracker = cls(budget_limit=budget_limit)
         total = data.get("total_usd", 0.0)
-        if isinstance(total, bool) or not isinstance(total, (int, float)) or total < 0 or not math.isfinite(total):
+        if (
+            isinstance(total, bool)
+            or not isinstance(total, (int, float))
+            or total < 0
+            or not math.isfinite(total)
+        ):
             raise StateError(f"Invalid total_usd in state: {total}")
         tracker._total_usd = total
         for name, provider_data in data.get("providers", {}).items():

@@ -385,7 +385,6 @@ async def test_google_generate_client_error_not_retryable():
 async def test_anthropic_generate_stream_success():
     """AnthropicProvider.generate_stream yields chunks and a done sentinel."""
     from assay.providers.anthropic import AnthropicProvider
-    from assay.providers.base import StreamChunk
 
     # Build mock events
     message_start_event = MagicMock()
@@ -433,7 +432,6 @@ async def test_anthropic_generate_stream_success():
 async def test_google_generate_stream_success(mock_google_response):
     """GoogleProvider.generate_stream yields chunks."""
     from assay.providers.google import GoogleProvider
-    from assay.providers.base import StreamChunk
 
     chunk1 = MagicMock()
     chunk1.text = "Hello"

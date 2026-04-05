@@ -453,7 +453,7 @@ async def test_review_pauses_on_budget(tmp_path):
     provider = _make_mock_provider()
     providers = {"anthropic": provider}
 
-    result = await run_review(config, providers, exp_dir)
+    await run_review(config, providers, exp_dir)
 
     final_state = load_state(exp_dir / "state.json")
     assert final_state.review.status == PhaseStatus.PAUSED_BUDGET

@@ -325,3 +325,138 @@ async def test_dispatch_multi_provider():
     assert routed["a1"] is provider_a
     assert routed["b1"] is provider_b
     assert routed["a2"] is provider_a
+
+
+# --- resolve_phase_status tests ---
+
+
+def test_resolve_budget_exceeded():
+    """resolve_phase_status sets PAUSED_BUDGET when budget exceeded."""
+    from assay.engine.dispatcher import DispatchInfo, resolve_phase_status
+    from assay.engine.state import PhaseState, PhaseStatus
+
+    phase_state = PhaseState(status=PhaseStatus.RUNNING, completed=["a", "b"], total=5)
+    info = DispatchInfo(completed=2, budget_exceeded=True)
+    cost_tracker = CostTracker()
+    messages: list[str] = []
+
+    resolve_phase_status(
+        info=info,
+        phase_state=phase_state,
+        phase="generate",
+        total_items=5,
+        cost_tracker=cost_tracker,
+        budget_limit=1.0,
+        audit=None,
+        echo=lambda msg: messages.append(msg),
+    )
+
+    assert phase_state.status == PhaseStatus.PAUSED_BUDGET
+    assert any("Budget" in m for m in messages)
+
+
+def test_resolve_paused():
+    """resolve_phase_status sets PAUSED_USER when paused."""
+    from assay.engine.dispatcher import DispatchInfo, resolve_phase_status
+    from assay.engine.state import PhaseState, PhaseStatus
+
+    phase_state = PhaseState(status=PhaseStatus.RUNNING, completed=["a"], total=3)
+    info = DispatchInfo(completed=1, paused=True)
+    cost_tracker = CostTracker()
+    messages: list[str] = []
+
+    resolve_phase_status(
+        info=info,
+        phase_state=phase_state,
+        phase="review",
+        total_items=3,
+        cost_tracker=cost_tracker,
+        budget_limit=None,
+        audit=None,
+        echo=lambda msg: messages.append(msg),
+    )
+
+    assert phase_state.status == PhaseStatus.PAUSED_USER
+    assert any("Paused" in m for m in messages)
+
+
+def test_resolve_completed():
+    """resolve_phase_status sets COMPLETED and logs to audit."""
+    from unittest.mock import MagicMock
+
+    from assay.engine.dispatcher import DispatchInfo, resolve_phase_status
+    from assay.engine.state import PhaseState, PhaseStatus
+
+    phase_state = PhaseState(status=PhaseStatus.RUNNING, completed=["a", "b", "c"], total=3)
+    info = DispatchInfo(completed=3)
+    cost_tracker = CostTracker()
+    audit = MagicMock()
+    messages: list[str] = []
+
+    resolve_phase_status(
+        info=info,
+        phase_state=phase_state,
+        phase="generate",
+        total_items=3,
+        cost_tracker=cost_tracker,
+        budget_limit=None,
+        audit=audit,
+        echo=lambda msg: messages.append(msg),
+    )
+
+    assert phase_state.status == PhaseStatus.COMPLETED
+    audit.log_phase_complete.assert_called_once()
+    assert any("Complete" in m or "complete" in m.lower() for m in messages)
+
+
+def test_resolve_failed():
+    """resolve_phase_status sets PAUSED_ERROR when items failed."""
+    from assay.engine.dispatcher import DispatchInfo, resolve_phase_status
+    from assay.engine.state import PhaseState, PhaseStatus
+
+    phase_state = PhaseState(
+        status=PhaseStatus.RUNNING,
+        completed=["a"],
+        failed={"b": "error"},
+        total=3,
+    )
+    info = DispatchInfo(completed=1, failed=1)
+    cost_tracker = CostTracker()
+
+    resolve_phase_status(
+        info=info,
+        phase_state=phase_state,
+        phase="generate",
+        total_items=3,
+        cost_tracker=cost_tracker,
+        budget_limit=None,
+        audit=None,
+        echo=lambda msg: None,
+    )
+
+    assert phase_state.status == PhaseStatus.PAUSED_ERROR
+
+
+def test_resolve_stopped():
+    """resolve_phase_status sets PAUSED_USER when stopped."""
+    from assay.engine.dispatcher import DispatchInfo, resolve_phase_status
+    from assay.engine.state import PhaseState, PhaseStatus
+
+    phase_state = PhaseState(status=PhaseStatus.RUNNING, completed=[], total=3)
+    info = DispatchInfo(stopped=True)
+    cost_tracker = CostTracker()
+    messages: list[str] = []
+
+    resolve_phase_status(
+        info=info,
+        phase_state=phase_state,
+        phase="review",
+        total_items=3,
+        cost_tracker=cost_tracker,
+        budget_limit=None,
+        audit=None,
+        echo=lambda msg: messages.append(msg),
+    )
+
+    assert phase_state.status == PhaseStatus.PAUSED_USER
+    assert any("Paused" in m for m in messages)

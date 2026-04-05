@@ -17,8 +17,8 @@ import click
 
 from assay.engine.audit import AuditLogger
 from assay.engine.cost import CostTracker
-from assay.engine.dispatcher import dispatch_items
-from assay.engine.progress import format_budget, format_complete, format_progress
+from assay.engine.dispatcher import dispatch_items, resolve_phase_status
+from assay.engine.progress import format_progress
 from assay.engine.signals import PauseController
 from assay.engine.state import PhaseStatus, load_state, save_state
 from assay.errors import StateError
@@ -212,42 +212,16 @@ async def run_review(
     )
 
     # Determine final status
-    if info.budget_exceeded:
-        state.review.status = PhaseStatus.PAUSED_BUDGET
-        click.echo(
-            format_budget(
-                phase="review",
-                completed=len(state.review.completed),
-                total=state.review.total,
-                cost_usd=cost_tracker.total_usd,
-                budget_limit=config.budget_limit or 0,
-            ),
-            err=True,
-        )
-    elif info.paused or info.stopped:
-        state.review.status = PhaseStatus.PAUSED_USER
-    elif len(state.review.completed) == len(all_items):
-        state.review.status = PhaseStatus.COMPLETED
-        click.echo(
-            format_complete(
-                phase="review",
-                total_items=len(all_items),
-                total_cost_usd=cost_tracker.total_usd,
-                total_input_tokens=cost_tracker.total_input_tokens,
-                total_output_tokens=cost_tracker.total_output_tokens,
-            ),
-            err=True,
-        )
-        audit.log_phase_complete(
-            phase="review",
-            total_items=len(all_items),
-            total_cost_usd=cost_tracker.total_usd,
-            total_tokens=cost_tracker.total_tokens,
-        )
-    elif state.review.failed:
-        state.review.status = PhaseStatus.PAUSED_ERROR
-    else:
-        state.review.status = PhaseStatus.PAUSED_USER
+    resolve_phase_status(
+        info=info,
+        phase_state=state.review,
+        phase="review",
+        total_items=len(all_items),
+        cost_tracker=cost_tracker,
+        budget_limit=config.budget_limit,
+        audit=audit,
+        echo=lambda msg: click.echo(msg, err=True),
+    )
 
     state.cost = cost_tracker.to_dict()
     save_state(state, state_path)

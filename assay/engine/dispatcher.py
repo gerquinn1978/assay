@@ -11,9 +11,11 @@ import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass
 
-from assay.engine.cost import CostTracker, calculate_cost
+from assay.engine.cost import CostTracker
+from assay.engine.progress import format_budget, format_complete, format_pause
 from assay.engine.retry import with_content_retry, with_retry
 from assay.engine.signals import PauseController
+from assay.engine.state import PhaseState, PhaseStatus
 from assay.errors import BudgetExceededError, ContentError, ProviderError
 from assay.providers.base import GenerateResult, LLMProvider, StreamChunk
 
@@ -201,3 +203,64 @@ async def collect_stream(
         provider=provider,
     )
     return result, budget_hit
+
+
+def resolve_phase_status(
+    *,
+    info: DispatchInfo,
+    phase_state: PhaseState,
+    phase: str,
+    total_items: int,
+    cost_tracker: CostTracker,
+    budget_limit: float | None,
+    audit: object | None,
+    echo: Callable[[str], None],
+) -> None:
+    """Determine and set the final phase status after dispatch completes.
+
+    Shared between run_generate and run_review to avoid duplicating the
+    status resolution logic (BC-002).
+    """
+    if info.budget_exceeded:
+        phase_state.status = PhaseStatus.PAUSED_BUDGET
+        echo(
+            format_budget(
+                phase=phase,
+                completed=len(phase_state.completed),
+                total=phase_state.total,
+                cost_usd=cost_tracker.total_usd,
+                budget_limit=budget_limit or 0,
+            )
+        )
+    elif info.paused or info.stopped:
+        phase_state.status = PhaseStatus.PAUSED_USER
+        echo(
+            format_pause(
+                phase=phase,
+                completed=len(phase_state.completed),
+                total=phase_state.total,
+                cost_usd=cost_tracker.total_usd,
+            )
+        )
+    elif len(phase_state.completed) == total_items:
+        phase_state.status = PhaseStatus.COMPLETED
+        echo(
+            format_complete(
+                phase=phase,
+                total_items=total_items,
+                total_cost_usd=cost_tracker.total_usd,
+                total_input_tokens=cost_tracker.total_input_tokens,
+                total_output_tokens=cost_tracker.total_output_tokens,
+            )
+        )
+        if audit is not None:
+            audit.log_phase_complete(  # type: ignore[union-attr]
+                phase=phase,
+                total_items=total_items,
+                total_cost_usd=cost_tracker.total_usd,
+                total_tokens=cost_tracker.total_tokens,
+            )
+    elif phase_state.failed:
+        phase_state.status = PhaseStatus.PAUSED_ERROR
+    else:
+        phase_state.status = PhaseStatus.PAUSED_USER
