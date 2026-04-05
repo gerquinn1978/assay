@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
 
-@dataclass
+@dataclass(frozen=True)
 class GenerateResult:
     content: str
     input_tokens: int
@@ -12,7 +12,7 @@ class GenerateResult:
     provider: str
 
 
-@dataclass
+@dataclass(frozen=True)
 class StreamChunk:
     content: str
     input_tokens: int
@@ -29,6 +29,9 @@ class LLMProvider(Protocol):
         user_prompt: str,
     ) -> GenerateResult: ...
 
+    # async def with AsyncIterator return: signals to callers that `async for`
+    # is the correct consumption pattern. Concrete implementations are async
+    # generators (async def with yield), which satisfy AsyncIterator structurally.
     async def generate_stream(
         self,
         model: str,

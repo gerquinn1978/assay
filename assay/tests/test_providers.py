@@ -45,7 +45,7 @@ def test_stream_chunk_done():
 @pytest.fixture
 def mock_anthropic_response():
     response = MagicMock()
-    response.content = [MagicMock(text="Generated text response")]
+    response.content = [MagicMock(type="text", text="Generated text response")]
     response.usage.input_tokens = 150
     response.usage.output_tokens = 50
     response.model = "claude-sonnet-4-20250514"
@@ -290,18 +290,17 @@ def mock_google_response():
 
 
 @pytest.fixture
-def mock_google_model(mock_google_response):
-    model = AsyncMock()
-    model.generate_content_async = AsyncMock(return_value=mock_google_response)
-    model.model_name = "models/gemini-2.0-flash"
-    return model
+def mock_google_client(mock_google_response):
+    client = MagicMock()
+    client.aio.models.generate_content = AsyncMock(return_value=mock_google_response)
+    return client
 
 
 @pytest.mark.asyncio
-async def test_google_generate_success(mock_google_model):
+async def test_google_generate_success(mock_google_client):
     from assay.providers.google import GoogleProvider
 
-    provider = GoogleProvider(model=mock_google_model)
+    provider = GoogleProvider(client=mock_google_client)
     result = await provider.generate(
         model="gemini-2.0-flash",
         system_prompt="You are helpful.",
@@ -314,14 +313,17 @@ async def test_google_generate_success(mock_google_model):
     assert result.output_tokens == 30
     assert result.provider == "google"
 
-    mock_google_model.generate_content_async.assert_called_once_with("Tell me a fact.")
+    mock_google_client.aio.models.generate_content.assert_called_once()
+    call_kwargs = mock_google_client.aio.models.generate_content.call_args[1]
+    assert call_kwargs["model"] == "gemini-2.0-flash"
+    assert call_kwargs["contents"] == "Tell me a fact."
 
 
 @pytest.mark.asyncio
-async def test_google_generate_no_system_prompt(mock_google_model):
+async def test_google_generate_no_system_prompt(mock_google_client):
     from assay.providers.google import GoogleProvider
 
-    provider = GoogleProvider(model=mock_google_model)
+    provider = GoogleProvider(client=mock_google_client)
     result = await provider.generate(
         model="gemini-2.0-flash",
         system_prompt=None,
@@ -329,27 +331,194 @@ async def test_google_generate_no_system_prompt(mock_google_model):
     )
 
     assert result.content == "Gemini generated text"
-    mock_google_model.generate_content_async.assert_called_once_with("Tell me a fact.")
+    mock_google_client.aio.models.generate_content.assert_called_once()
 
 
 @pytest.mark.asyncio
-async def test_google_generate_api_error():
+async def test_google_generate_server_error_is_retryable():
     from assay.providers.google import GoogleProvider
-    from google.api_core import exceptions as google_exceptions
+    from google.genai import errors as genai_errors
 
-    model = AsyncMock()
-    model.model_name = "models/gemini-2.0-flash"
-    model.generate_content_async = AsyncMock(
-        side_effect=google_exceptions.GoogleAPICallError("Service unavailable")
+    client = MagicMock()
+    client.aio.models.generate_content = AsyncMock(
+        side_effect=genai_errors.ServerError(500, {"error": "Service unavailable"})
     )
 
-    provider = GoogleProvider(model=model)
+    provider = GoogleProvider(client=client)
     with pytest.raises(ProviderError) as exc_info:
         await provider.generate(
             model="gemini-2.0-flash",
             system_prompt=None,
             user_prompt="test",
         )
+
+    assert exc_info.value.provider == "google"
+    assert exc_info.value.retryable is True
+
+
+@pytest.mark.asyncio
+async def test_google_generate_client_error_not_retryable():
+    from assay.providers.google import GoogleProvider
+    from google.genai import errors as genai_errors
+
+    client = MagicMock()
+    client.aio.models.generate_content = AsyncMock(
+        side_effect=genai_errors.ClientError(400, {"error": "Invalid request"})
+    )
+
+    provider = GoogleProvider(client=client)
+    with pytest.raises(ProviderError) as exc_info:
+        await provider.generate(
+            model="gemini-2.0-flash",
+            system_prompt=None,
+            user_prompt="test",
+        )
+
+    assert exc_info.value.provider == "google"
+    assert exc_info.value.retryable is False
+
+
+# --- Streaming tests ---
+
+
+@pytest.mark.asyncio
+async def test_anthropic_generate_stream_success():
+    """AnthropicProvider.generate_stream yields chunks and a done sentinel."""
+    from assay.providers.anthropic import AnthropicProvider
+    from assay.providers.base import StreamChunk
+
+    # Build mock events
+    message_start_event = MagicMock()
+    message_start_event.type = "message_start"
+    message_start_event.message.usage.input_tokens = 100
+
+    delta_event = MagicMock()
+    delta_event.type = "content_block_delta"
+    delta_event.delta.text = "Hello world"
+
+    message_delta_event = MagicMock()
+    message_delta_event.type = "message_delta"
+    message_delta_event.usage.output_tokens = 25
+
+    # Build the async context manager mock for stream
+    async def fake_events():
+        for evt in [message_start_event, delta_event, message_delta_event]:
+            yield evt
+
+    stream_cm = AsyncMock()
+    stream_cm.__aenter__ = AsyncMock(return_value=fake_events())
+    stream_cm.__aexit__ = AsyncMock(return_value=False)
+
+    client = AsyncMock()
+    client.messages.stream = MagicMock(return_value=stream_cm)
+
+    provider = AnthropicProvider(client=client)
+    chunks = []
+    async for chunk in provider.generate_stream(
+        model="claude-sonnet-4-20250514",
+        system_prompt=None,
+        user_prompt="Hello",
+    ):
+        chunks.append(chunk)
+
+    assert len(chunks) == 2  # 1 content chunk (from content_block_delta) + done sentinel
+    assert chunks[-1].done is True
+    # Content chunk
+    content_chunks = [c for c in chunks if c.content]
+    assert len(content_chunks) == 1
+    assert content_chunks[0].content == "Hello world"
+
+
+@pytest.mark.asyncio
+async def test_google_generate_stream_success(mock_google_response):
+    """GoogleProvider.generate_stream yields chunks."""
+    from assay.providers.google import GoogleProvider
+    from assay.providers.base import StreamChunk
+
+    chunk1 = MagicMock()
+    chunk1.text = "Hello"
+    chunk1.usage_metadata = None
+
+    chunk2 = MagicMock()
+    chunk2.text = " world"
+    chunk2.usage_metadata = MagicMock()
+    chunk2.usage_metadata.prompt_token_count = 50
+    chunk2.usage_metadata.candidates_token_count = 20
+
+    async def fake_stream(*args, **kwargs):
+        for c in [chunk1, chunk2]:
+            yield c
+
+    client = MagicMock()
+    client.aio.models.generate_content_stream = fake_stream
+
+    provider = GoogleProvider(client=client)
+    chunks = []
+    async for chunk in provider.generate_stream(
+        model="gemini-2.0-flash",
+        system_prompt=None,
+        user_prompt="Hello",
+    ):
+        chunks.append(chunk)
+
+    # 2 content chunks + 1 done sentinel
+    assert len(chunks) == 3
+    assert chunks[-1].done is True
+    assert chunks[0].content == "Hello"
+    assert chunks[1].content == " world"
+
+
+@pytest.mark.asyncio
+async def test_anthropic_generate_stream_rate_limit_error():
+    """AnthropicProvider.generate_stream raises ProviderError on rate limit."""
+    from assay.providers.anthropic import AnthropicProvider
+    import anthropic
+
+    stream_cm = AsyncMock()
+    stream_cm.__aenter__ = AsyncMock(
+        side_effect=anthropic.RateLimitError(
+            message="Rate limit", response=MagicMock(status_code=429), body=None
+        )
+    )
+    stream_cm.__aexit__ = AsyncMock(return_value=False)
+
+    client = AsyncMock()
+    client.messages.stream = MagicMock(return_value=stream_cm)
+
+    provider = AnthropicProvider(client=client)
+    with pytest.raises(ProviderError) as exc_info:
+        async for _ in provider.generate_stream(
+            model="claude-sonnet-4-20250514",
+            system_prompt=None,
+            user_prompt="test",
+        ):
+            pass
+
+    assert exc_info.value.provider == "anthropic"
+    assert exc_info.value.retryable is True
+
+
+@pytest.mark.asyncio
+async def test_google_generate_stream_server_error():
+    """GoogleProvider.generate_stream raises ProviderError on server error."""
+    from assay.providers.google import GoogleProvider
+    from google.genai import errors as genai_errors
+
+    async def failing_stream(*args, **kwargs):
+        raise genai_errors.ServerError(500, {"error": "Internal"})
+        yield  # make it a generator  # noqa: E501
+
+    client = MagicMock()
+    client.aio.models.generate_content_stream = failing_stream
+
+    provider = GoogleProvider(client=client)
+    with pytest.raises(ProviderError) as exc_info:
+        async for _ in provider.generate_stream(
+            model="gemini-2.0-flash",
+            system_prompt=None,
+            user_prompt="test",
+        ):
+            pass
 
     assert exc_info.value.provider == "google"
     assert exc_info.value.retryable is True

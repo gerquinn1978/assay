@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from assay.engine.state import ExperimentState, PhaseState, load_state, save_state
+from assay.engine.state import ExperimentState, PhaseState, PhaseStatus, load_state, save_state
 from assay.models import (
     ExperimentConfig,
     ProducerGroup,
@@ -85,7 +85,7 @@ def _setup_experiment(tmp_path, config, artefact_contents: dict[str, str] | None
     state = ExperimentState(
         experiment_id=exp_dir.name,
         generate=PhaseState(
-            status="completed",
+            status=PhaseStatus.COMPLETED,
             completed=all_ids,
             total=len(all_ids),
         ),
@@ -395,3 +395,93 @@ async def test_review_files_use_anonymised_ids(tmp_path):
     filename = review_files[0].name
     assert filename.startswith("artefact-")
     assert "control" not in filename
+
+
+# --- I12: run_review pause/stop/budget tests ---
+
+
+@pytest.mark.asyncio
+async def test_review_stops_on_pre_stopped_controller(tmp_path):
+    """run_review with a pre-stopped controller creates no reviews."""
+    from assay.engine.reviewer import run_review
+    from assay.engine.signals import PauseController
+
+    config = _make_config(
+        groups=[{"name": "g1", "user_prompt": "Write", "sample_size": 2}],
+        review_configs=[
+            {"name": "quality", "user_prompt": "Rate", "reviewers_per_artefact": 1},
+        ],
+    )
+    exp_dir = _setup_experiment(tmp_path, config)
+    provider = _make_mock_provider()
+    providers = {"anthropic": provider}
+
+    ctrl = PauseController()
+    ctrl.stop()
+
+    result = await run_review(config, providers, exp_dir, pause_controller=ctrl)
+    assert result.reviews_created == 0
+
+    final_state = load_state(exp_dir / "state.json")
+    assert final_state.review.status == PhaseStatus.PAUSED_USER
+
+
+@pytest.mark.asyncio
+async def test_review_pauses_on_budget(tmp_path):
+    """run_review pauses when budget is exceeded."""
+    from assay.engine.reviewer import run_review
+    from types import MappingProxyType
+
+    config = _make_config(
+        groups=[{"name": "g1", "user_prompt": "Write", "sample_size": 2}],
+        review_configs=[
+            {"name": "quality", "user_prompt": "Rate", "reviewers_per_artefact": 1},
+        ],
+    )
+    # Set a very low budget so it triggers after 1 or 2 reviews
+    config = ExperimentConfig(
+        default_provider=config.default_provider,
+        default_model=config.default_model,
+        producer_groups=config.producer_groups,
+        review_configs=config.review_configs,
+        score_format=config.score_format,
+        budget_limit=0.000001,  # Effectively zero
+        concurrency=MappingProxyType({"anthropic": 1}),  # Sequential for determinism
+    )
+
+    exp_dir = _setup_experiment(tmp_path, config)
+    provider = _make_mock_provider()
+    providers = {"anthropic": provider}
+
+    result = await run_review(config, providers, exp_dir)
+
+    final_state = load_state(exp_dir / "state.json")
+    assert final_state.review.status == PhaseStatus.PAUSED_BUDGET
+
+
+@pytest.mark.asyncio
+async def test_review_precondition_generate_not_complete(tmp_path):
+    """run_review raises StateError if generate phase is not complete."""
+    from assay.engine.reviewer import run_review
+    from assay.errors import StateError
+
+    config = _make_config(
+        groups=[{"name": "g1", "user_prompt": "Write", "sample_size": 1}],
+    )
+    exp_dir = tmp_path / "test-exp"
+    exp_dir.mkdir()
+    (exp_dir / "artefacts").mkdir()
+    (exp_dir / "reviews").mkdir()
+
+    # State with generate still running
+    state = ExperimentState(
+        experiment_id=exp_dir.name,
+        generate=PhaseState(status=PhaseStatus.RUNNING, total=1),
+    )
+    save_state(state, exp_dir / "state.json")
+
+    provider = _make_mock_provider()
+    providers = {"anthropic": provider}
+
+    with pytest.raises(StateError, match="Generate phase not complete"):
+        await run_review(config, providers, exp_dir)

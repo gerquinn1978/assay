@@ -8,14 +8,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass
 
 from assay.engine.cost import CostTracker, calculate_cost
-from assay.engine.retry import with_content_retry
+from assay.engine.retry import with_content_retry, with_retry
 from assay.engine.signals import PauseController
 from assay.errors import BudgetExceededError, ContentError, ProviderError
-from assay.providers.base import GenerateResult, StreamChunk
+from assay.providers.base import GenerateResult, LLMProvider, StreamChunk
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +32,7 @@ class DispatchInfo:
 
 
 ProcessFn = Callable[
-    [str, object, asyncio.Semaphore],
+    [str, LLMProvider],
     Awaitable[GenerateResult],
 ]
 
@@ -40,12 +40,13 @@ ProcessFn = Callable[
 async def dispatch_items(
     *,
     items: list[tuple[str, str]],
-    providers: dict[str, object],
-    concurrency: dict[str, int],
+    providers: dict[str, LLMProvider],
+    concurrency: Mapping[str, int],
     process_fn: ProcessFn,
     on_complete: Callable[[str, GenerateResult], Awaitable[None]],
     cost_tracker: CostTracker,
     max_retries: int,
+    max_backoff: float = 60.0,
     pause_controller: PauseController | None = None,
     on_error: Callable[[str, Exception], Awaitable[None]] | None = None,
 ) -> DispatchInfo:
@@ -55,11 +56,12 @@ async def dispatch_items(
         items: List of (item_id, provider_name) tuples.
         providers: Map of provider name to provider instance.
         concurrency: Map of provider name to concurrency limit.
-        process_fn: Async function(item_id, provider, semaphore) -> GenerateResult.
+        process_fn: Async function(item_id, provider) -> GenerateResult.
             Called for each item. The function should handle the actual API call.
         on_complete: Called after each successful item with (item_id, result).
         cost_tracker: Tracks cost and enforces budget.
-        max_retries: Max API retries (for content retry).
+        max_retries: Max API retries per content-retry attempt. Total worst-case
+            API calls per item is 2 * (max_retries + 1) — content retry wraps API retry.
         pause_controller: Optional pause/stop controller.
         on_error: Optional error callback(item_id, error).
 
@@ -76,6 +78,7 @@ async def dispatch_items(
         semaphores[provider_name] = asyncio.Semaphore(limit)
 
     async def _process_one(item_id: str, provider_name: str) -> None:
+        # Early shed before acquiring semaphore
         if ctrl.is_paused or ctrl.is_stopped or info.budget_exceeded:
             return
 
@@ -87,33 +90,48 @@ async def dispatch_items(
                 return
 
             try:
-                # Call process_fn with content retry
-                async def call_fn() -> GenerateResult:
-                    return await process_fn(item_id, provider, semaphore)
+                result = await with_content_retry(
+                    lambda: with_retry(
+                        lambda: process_fn(item_id, provider),
+                        max_retries=max_retries,
+                        max_backoff=max_backoff,
+                        item_id=item_id,
+                        pause_check=lambda: ctrl.is_paused or ctrl.is_stopped,
+                    ),
+                    item_id=item_id,
+                )
 
-                result = await with_content_retry(call_fn, item_id=item_id)
-
-            except (ProviderError, ContentError) as e:
-                info.failed += 1
+            except (ProviderError, ContentError, BudgetExceededError) as e:
+                if isinstance(e, BudgetExceededError):
+                    info.budget_exceeded = True
+                else:
+                    info.failed += 1
                 if on_error:
                     await on_error(item_id, e)
                 logger.warning("%s: failed — %s", item_id, e)
                 return
 
-            # Record cost and check budget
-            cost_tracker.record(result)
-
+            # Record cost atomically, then persist artefact and state
             try:
-                cost_tracker.check_budget()
+                cost_tracker.record_and_check(result)
             except BudgetExceededError:
                 info.budget_exceeded = True
-                # Still record the successful item
+                # Still persist the item that triggered the budget
                 info.completed += 1
-                await on_complete(item_id, result)
+                try:
+                    await on_complete(item_id, result)
+                except OSError as e:
+                    logger.error("%s: write failed after budget — %s", item_id, e)
                 return
 
-            info.completed += 1
-            await on_complete(item_id, result)
+            try:
+                await on_complete(item_id, result)
+                info.completed += 1
+            except OSError as e:
+                info.failed += 1
+                if on_error:
+                    await on_error(item_id, e)
+                logger.error("%s: write failed — %s", item_id, e)
 
     # Pre-stop check
     if ctrl.is_stopped:
@@ -121,20 +139,23 @@ async def dispatch_items(
         return info
 
     try:
-        async with asyncio.TaskGroup() as tg:
-            for item_id, provider_name in items:
-                if ctrl.is_paused or ctrl.is_stopped or info.budget_exceeded:
-                    break
-                tg.create_task(_process_one(item_id, provider_name))
-    except* asyncio.CancelledError:
-        pass
-
-    if info.budget_exceeded:
-        pass  # Already flagged
-    elif ctrl.is_paused:
-        info.paused = True
-    elif ctrl.is_stopped:
+        try:
+            async with asyncio.TaskGroup() as tg:
+                for item_id, provider_name in items:
+                    if ctrl.is_paused or ctrl.is_stopped or info.budget_exceeded:
+                        break
+                    tg.create_task(_process_one(item_id, provider_name))
+        except* asyncio.CancelledError:
+            info.stopped = True
+    except asyncio.CancelledError:
         info.stopped = True
+        raise  # Re-raise so asyncio cancellation protocol is respected
+
+    if not info.budget_exceeded:
+        if ctrl.is_paused:
+            info.paused = True
+        elif ctrl.is_stopped:
+            info.stopped = True
 
     return info
 
@@ -144,39 +165,16 @@ async def collect_stream(
     *,
     model: str,
     provider: str,
-) -> GenerateResult:
-    """Accumulate streaming chunks into a single GenerateResult."""
-    content_parts: list[str] = []
-    input_tokens = 0
-    output_tokens = 0
-
-    async for chunk in stream:
-        content_parts.append(chunk.content)
-        if chunk.input_tokens:
-            input_tokens = chunk.input_tokens
-        if chunk.output_tokens:
-            output_tokens = chunk.output_tokens
-
-    return GenerateResult(
-        content="".join(content_parts),
-        input_tokens=input_tokens,
-        output_tokens=output_tokens,
-        model=model,
-        provider=provider,
-    )
-
-
-async def collect_stream_with_budget(
-    *,
-    stream: AsyncIterator[StreamChunk],
-    model: str,
-    provider: str,
-    cost_tracker: CostTracker,
+    on_chunk: Callable[[StreamChunk], None] | None = None,
+    budget_check: Callable[[int, int], bool] | None = None,
 ) -> tuple[GenerateResult, bool]:
-    """Accumulate streaming chunks, aborting if budget exceeded.
+    """Accumulate streaming chunks into a single GenerateResult.
 
-    Returns (result, budget_exceeded). The result contains whatever
-    content was accumulated before the budget check triggered.
+    Args:
+        budget_check: Optional callback(input_tokens, output_tokens) -> bool.
+            If it returns True, accumulation stops and budget_exceeded is True.
+
+    Returns (result, budget_exceeded).
     """
     content_parts: list[str] = []
     input_tokens = 0
@@ -189,20 +187,9 @@ async def collect_stream_with_budget(
             input_tokens = chunk.input_tokens
         if chunk.output_tokens:
             output_tokens = chunk.output_tokens
-
-        # Check budget after each chunk using a provisional result
-        provisional = GenerateResult(
-            content="",
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-            model=model,
-            provider=provider,
-        )
-        provisional_cost = calculate_cost(provisional)
-        if (
-            cost_tracker.budget_limit is not None
-            and cost_tracker.total_usd + provisional_cost >= cost_tracker.budget_limit
-        ):
+        if on_chunk is not None:
+            on_chunk(chunk)
+        if budget_check is not None and budget_check(input_tokens, output_tokens):
             budget_hit = True
             break
 

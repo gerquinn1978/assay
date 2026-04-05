@@ -14,7 +14,7 @@ import pytest
 
 from assay.engine.cost import CostTracker, PRICING
 from assay.engine.state import PhaseStatus, save_state, ExperimentState
-from assay.output.writer import sanitise_name, write_artefact, atomic_write_text, _validate_path
+from assay.output.writer import sanitise_name, write_artefact, atomic_write_text, validate_path
 
 
 # --- Security: C1 path traversal experiment name ---
@@ -45,25 +45,25 @@ def test_write_artefact_sanitises_traversal(tmp_path):
 
 
 def test_validate_path_rejects_traversal_direct(tmp_path):
-    """_validate_path catches a path that escapes the parent dir (C2)."""
+    """validate_path catches a path that escapes the parent dir (C2)."""
     artefacts_dir = tmp_path / "artefacts"
     artefacts_dir.mkdir()
     bad_path = artefacts_dir / ".." / "escape.txt"
     with pytest.raises(ValueError, match="Path traversal"):
-        _validate_path(bad_path, artefacts_dir)
+        validate_path(bad_path, artefacts_dir)
 
 
 def test_validate_path_accepts_child(tmp_path):
-    """_validate_path accepts a path inside the parent."""
+    """validate_path accepts a path inside the parent."""
     child = tmp_path / "file.txt"
-    _validate_path(child, tmp_path)  # Should not raise
+    validate_path(child, tmp_path)  # Should not raise
 
 
 def test_validate_path_rejects_escape(tmp_path):
-    """_validate_path rejects a path outside the parent."""
+    """validate_path rejects a path outside the parent."""
     outside = tmp_path.parent / "escape.txt"
     with pytest.raises(ValueError, match="Path traversal"):
-        _validate_path(outside, tmp_path)
+        validate_path(outside, tmp_path)
 
 
 # --- Security: I7 budget bypass via state ---
@@ -71,19 +71,22 @@ def test_validate_path_rejects_escape(tmp_path):
 
 def test_cost_tracker_rejects_negative_total():
     """CostTracker.from_dict rejects negative total_usd (I7)."""
-    with pytest.raises(ValueError, match="Invalid total_usd"):
+    from assay.errors import StateError
+    with pytest.raises(StateError, match="Invalid total_usd"):
         CostTracker.from_dict({"total_usd": -1.0})
 
 
 def test_cost_tracker_rejects_inf_total():
     """CostTracker.from_dict rejects infinite total_usd (I7)."""
-    with pytest.raises(ValueError, match="Invalid total_usd"):
+    from assay.errors import StateError
+    with pytest.raises(StateError, match="Invalid total_usd"):
         CostTracker.from_dict({"total_usd": float("inf")})
 
 
 def test_cost_tracker_rejects_nan_total():
     """CostTracker.from_dict rejects NaN total_usd (I7)."""
-    with pytest.raises(ValueError, match="Invalid total_usd"):
+    from assay.errors import StateError
+    with pytest.raises(StateError, match="Invalid total_usd"):
         CostTracker.from_dict({"total_usd": float("nan")})
 
 
@@ -287,13 +290,15 @@ def test_find_experiment_dir_uses_pointer(tmp_path):
     config_path = tmp_path / "config.yaml"
     config_path.write_text("dummy", encoding="utf-8")
 
-    # Create an experiment dir
-    exp_dir = tmp_path / "test-20260403-120000"
+    # Create experiments dir and experiment dir within it
+    experiments_dir = tmp_path / "experiments"
+    experiments_dir.mkdir()
+    exp_dir = experiments_dir / "test-20260403-120000"
     exp_dir.mkdir()
     (exp_dir / "state.json").write_text('{"experiment_id": "test"}', encoding="utf-8")
 
-    # Write pointer
-    (tmp_path / ".last-experiment").write_text("test-20260403-120000", encoding="utf-8")
+    # Write pointer inside experiments dir
+    (experiments_dir / ".last-experiment").write_text("test-20260403-120000", encoding="utf-8")
 
     result = _find_experiment_dir(config_path)
     assert result == exp_dir

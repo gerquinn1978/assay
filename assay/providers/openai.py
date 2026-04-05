@@ -7,8 +7,8 @@ from assay.providers.base import GenerateResult, StreamChunk
 
 
 class OpenAIProvider:
-    def __init__(self, client: openai.AsyncOpenAI | None = None):
-        self._client = client or openai.AsyncOpenAI()
+    def __init__(self, client: openai.AsyncOpenAI | None = None, timeout: float = 120.0):
+        self._client = client or openai.AsyncOpenAI(timeout=timeout)
 
     async def generate(
         self,

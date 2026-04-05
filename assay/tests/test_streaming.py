@@ -10,7 +10,7 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from assay.engine.cost import CostTracker
+from assay.engine.cost import PRICING, CostTracker
 from assay.providers.base import StreamChunk
 
 
@@ -35,17 +35,18 @@ async def test_streaming_accumulates_content():
     from assay.engine.dispatcher import collect_stream
 
     chunks = _fake_stream_chunks(n_chunks=3, tokens_per_chunk=100)
-    result = await collect_stream(chunks, model="test-model", provider="test")
+    result, budget_hit = await collect_stream(chunks, model="test-model", provider="test")
 
     assert result.content == "chunk-0 chunk-1 chunk-2 "
     assert result.output_tokens == 300  # Last chunk's cumulative count
     assert result.input_tokens == 50
+    assert budget_hit is False
 
 
 @pytest.mark.asyncio
 async def test_streaming_budget_abort():
     """Streaming aborts mid-stream when budget exceeded (TC-CM-1-03)."""
-    from assay.engine.dispatcher import collect_stream_with_budget
+    from assay.engine.dispatcher import collect_stream
 
     cost_tracker = CostTracker(budget_limit=0.0001)
 
@@ -58,11 +59,18 @@ async def test_streaming_budget_abort():
                 done=i == 9,
             )
 
-    result, budget_hit = await collect_stream_with_budget(
-        stream=big_stream(),
+    def budget_check(inp: int, out: int) -> bool:
+        pricing = PRICING.get("anthropic", {}).get("claude-sonnet-4-6")
+        if pricing is None:
+            return False
+        cost = (inp * pricing["input"] + out * pricing["output"]) / 1_000_000
+        return cost_tracker.total_usd + cost >= cost_tracker.budget_limit
+
+    result, budget_hit = await collect_stream(
+        big_stream(),
         model="claude-sonnet-4-6",
         provider="anthropic",
-        cost_tracker=cost_tracker,
+        budget_check=budget_check,
     )
 
     # Should have partial content (budget hit before all chunks)
@@ -77,10 +85,29 @@ async def test_streaming_no_budget_completes_fully():
     from assay.engine.dispatcher import collect_stream
 
     chunks = _fake_stream_chunks(n_chunks=5, tokens_per_chunk=50)
-    result = await collect_stream(chunks, model="m", provider="p")
+    result, budget_hit = await collect_stream(chunks, model="m", provider="p")
 
     assert "chunk-4" in result.content
     assert result.output_tokens == 250
+    assert budget_hit is False
+
+
+@pytest.mark.asyncio
+async def test_streaming_on_chunk_callback():
+    """on_chunk callback is called for each chunk during streaming."""
+    from assay.engine.dispatcher import collect_stream
+
+    received: list[str] = []
+
+    def on_chunk(chunk):
+        received.append(chunk.content)
+
+    chunks = _fake_stream_chunks(n_chunks=3, tokens_per_chunk=100)
+    result, _ = await collect_stream(chunks, model="m", provider="p", on_chunk=on_chunk)
+
+    assert len(received) == 3
+    assert received[0] == "chunk-0 "
+    assert result.content == "chunk-0 chunk-1 chunk-2 "
 
 
 @pytest.mark.asyncio
@@ -91,6 +118,22 @@ async def test_streaming_empty_stream():
     async def empty() -> AsyncIterator[StreamChunk]:
         yield StreamChunk(content="", input_tokens=0, output_tokens=0, done=True)
 
-    result = await collect_stream(empty(), model="m", provider="p")
+    result, budget_hit = await collect_stream(empty(), model="m", provider="p")
     assert result.content == ""
     assert result.output_tokens == 0
+    assert budget_hit is False
+
+
+@pytest.mark.asyncio
+async def test_streaming_output_tokens_last_chunk_wins():
+    """Output tokens reflect the last non-zero value, not a sum (M-15)."""
+    from assay.engine.dispatcher import collect_stream
+
+    async def two_token_chunks() -> AsyncIterator[StreamChunk]:
+        yield StreamChunk(content="a", input_tokens=10, output_tokens=5, done=False)
+        yield StreamChunk(content="b", input_tokens=0, output_tokens=20, done=True)
+
+    result, _ = await collect_stream(two_token_chunks(), model="m", provider="p")
+    # Last non-zero output_tokens value wins (20), not sum (25)
+    assert result.output_tokens == 20
+    assert result.input_tokens == 10

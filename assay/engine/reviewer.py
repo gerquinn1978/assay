@@ -8,7 +8,6 @@ Uses the shared dispatcher for TaskGroup + Semaphore + pause/stop/budget.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import random
 from dataclasses import dataclass
@@ -24,7 +23,7 @@ from assay.engine.signals import PauseController
 from assay.engine.state import PhaseStatus, load_state, save_state
 from assay.errors import StateError
 from assay.models import ExperimentConfig, ReviewConfig
-from assay.output.writer import atomic_write_text, _validate_path
+from assay.output.writer import atomic_write_text, sanitise_name, validate_path
 from assay.providers.base import GenerateResult, LLMProvider
 
 logger = logging.getLogger(__name__)
@@ -86,6 +85,7 @@ def _build_review_items(
 
         for original_id, anon_id in sorted(shuffle_mapping.items(), key=lambda x: x[1]):
             artefact_path = artefacts_dir / f"{original_id}.txt"
+            validate_path(artefact_path, artefacts_dir)
             artefact_content = artefact_path.read_text(encoding="utf-8")
 
             for r in range(1, rc.reviewers_per_artefact + 1):
@@ -156,11 +156,10 @@ async def run_review(
 
     async def process_fn(
         item_id: str,
-        provider: object,
-        semaphore: asyncio.Semaphore,
+        provider: LLMProvider,
     ) -> GenerateResult:
         item = work_lookup[item_id]
-        return await provider.generate(  # type: ignore[union-attr]
+        return await provider.generate(
             model=item.model,
             system_prompt=item.system_prompt,
             user_prompt=item.user_prompt,
@@ -207,6 +206,7 @@ async def run_review(
         on_complete=on_complete,
         cost_tracker=cost_tracker,
         max_retries=config.max_retries,
+        max_backoff=config.max_backoff,
         pause_controller=ctrl,
         on_error=on_error,
     )
@@ -228,21 +228,13 @@ async def run_review(
         state.review.status = PhaseStatus.PAUSED_USER
     elif len(state.review.completed) == len(all_items):
         state.review.status = PhaseStatus.COMPLETED
-        total_input = sum(
-            int(p.get("input_tokens", 0))
-            for p in cost_tracker.to_dict().get("providers", {}).values()
-        )
-        total_output = sum(
-            int(p.get("output_tokens", 0))
-            for p in cost_tracker.to_dict().get("providers", {}).values()
-        )
         click.echo(
             format_complete(
                 phase="review",
                 total_items=len(all_items),
                 total_cost_usd=cost_tracker.total_usd,
-                total_input_tokens=total_input,
-                total_output_tokens=total_output,
+                total_input_tokens=cost_tracker.total_input_tokens,
+                total_output_tokens=cost_tracker.total_output_tokens,
             ),
             err=True,
         )
@@ -250,7 +242,7 @@ async def run_review(
             phase="review",
             total_items=len(all_items),
             total_cost_usd=cost_tracker.total_usd,
-            total_tokens=total_input + total_output,
+            total_tokens=cost_tracker.total_tokens,
         )
     elif state.review.failed:
         state.review.status = PhaseStatus.PAUSED_ERROR
@@ -259,6 +251,7 @@ async def run_review(
 
     state.cost = cost_tracker.to_dict()
     save_state(state, state_path)
+    audit.close()
 
     return ReviewResult(
         experiment_dir=experiment_dir,
@@ -268,10 +261,11 @@ async def run_review(
 
 def _write_review(reviews_dir: Path, item: _ReviewItem, content: str) -> Path:
     """Write a review file using anonymised ID with path validation (C2)."""
-    review_config_dir = reviews_dir / item.review_config_name
+    safe_config_name = sanitise_name(item.review_config_name)
+    review_config_dir = reviews_dir / safe_config_name
     review_config_dir.mkdir(parents=True, exist_ok=True)
     filename = f"{item.anonymised_id}-r{item.reviewer_num}.txt"
     path = review_config_dir / filename
-    _validate_path(path, review_config_dir)
+    validate_path(path, reviews_dir)
     atomic_write_text(path, content)
     return path

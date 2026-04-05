@@ -31,7 +31,9 @@ class PauseController:
     def _get_event(self) -> asyncio.Event:
         if self._pause_event is None:
             self._pause_event = asyncio.Event()
-            self._pause_event.set()  # not paused initially
+            if not self._paused and not self._stopped:
+                self._pause_event.set()  # not paused — allow wait_if_paused to pass
+            # If already paused/stopped, event stays unset (blocking)
         return self._pause_event
 
     @property
@@ -55,7 +57,7 @@ class PauseController:
             self._pause_event.clear()
 
     def resume(self) -> None:
-        """Clear the pause state and allow dispatch to continue."""
+        """Clear pause and stop state, allowing dispatch to continue."""
         self._paused = False
         self._stopped = False
         if self._pause_event is not None:

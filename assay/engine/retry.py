@@ -29,18 +29,26 @@ async def with_retry(
     fn: Callable[[], Awaitable[GenerateResult]],
     max_retries: int,
     item_id: str,
+    max_backoff: float = 60.0,
+    pause_check: Callable[[], bool] | None = None,
 ) -> GenerateResult:
     """Retry fn on retryable ProviderError with exponential backoff.
 
+    If pause_check is provided and returns True during backoff, the backoff
+    sleep is cancelled and the last ProviderError is re-raised so the caller
+    can persist state and pause.
+
     Raises the ProviderError if not retryable or all retries exhausted.
     """
+    last_error: ProviderError | None = None
     for attempt in range(max_retries + 1):
         try:
             return await fn()
         except ProviderError as e:
+            last_error = e
             if not e.retryable or attempt == max_retries:
                 raise
-            delay = 2**attempt  # 1, 2, 4, 8, ...
+            delay = min(float(2**attempt), max_backoff)  # 1, 2, 4, ... capped
             logger.warning(
                 "%s: attempt %d failed (%s), retrying in %ds",
                 item_id,
@@ -48,7 +56,12 @@ async def with_retry(
                 e,
                 delay,
             )
-            await asyncio.sleep(delay)
+            # Interruptible backoff: check pause state each second
+            for _ in range(int(delay)):
+                if pause_check is not None and pause_check():
+                    logger.info("%s: pause detected during backoff, aborting retry", item_id)
+                    raise last_error
+                await asyncio.sleep(1)
     # Unreachable — the loop either returns or raises
     raise RuntimeError("unreachable")  # pragma: no cover
 
@@ -88,9 +101,10 @@ async def with_content_retry(
 
     result = await fn()
     if is_content_error(result):
+        failure = classify_error(result)
         raise ContentError(
-            f"{item_id}: content error after retry ({classify_error(result)})",
+            f"{item_id}: content error after retry ({failure})",
             artefact_id=item_id,
-            failure_type=classify_error(result),
+            failure_type=failure,
         )
     return result

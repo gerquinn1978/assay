@@ -53,7 +53,7 @@ def test_format_pause():
 
 
 def test_format_budget():
-    """Budget message includes cost, limit, and progress."""
+    """Budget message includes cost, limit, progress, and estimated remaining (TC-CM-3-01)."""
     from assay.engine.progress import format_budget
 
     result = format_budget(
@@ -67,6 +67,24 @@ def test_format_budget():
     assert "$5.12" in result
     assert "$5.00" in result
     assert "42/60" in result
+    # Estimated cost to complete: (5.12 / 42) * 18 ≈ $2.19
+    assert "Est." in result
+    assert "remaining 18" in result
+
+
+def test_format_budget_zero_completed():
+    """Budget message with zero completed items omits estimate."""
+    from assay.engine.progress import format_budget
+
+    result = format_budget(
+        phase="generate",
+        completed=0,
+        total=20,
+        cost_usd=0.50,
+        budget_limit=0.40,
+    )
+    assert "Budget" in result
+    assert "Est." not in result
 
 
 # --- format_complete ---

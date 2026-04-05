@@ -5,6 +5,7 @@ import pytest
 from assay.engine.state import (
     ExperimentState,
     PhaseState,
+    PhaseStatus,
     load_state,
     save_state,
 )
@@ -40,13 +41,13 @@ def test_phase_state_to_dict():
 
 def test_phase_state_from_dict():
     d = {
-        "status": "paused",
+        "status": "paused_user",
         "completed": ["g1-01"],
         "failed": {},
         "total": 5,
     }
     phase = PhaseState.from_dict(d)
-    assert phase.status == "paused"
+    assert phase.status == PhaseStatus.PAUSED_USER
     assert phase.completed == ["g1-01"]
     assert phase.total == 5
 

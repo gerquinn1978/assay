@@ -33,7 +33,7 @@ class PhaseStatus(StrEnum):
 class PhaseState:
     """State for a single experiment phase (generate or review)."""
 
-    status: str = PhaseStatus.NOT_STARTED
+    status: PhaseStatus = PhaseStatus.NOT_STARTED
     completed: list[str] = field(default_factory=list)
     failed: dict[str, str] = field(default_factory=dict)
     total: int = 0
@@ -48,11 +48,25 @@ class PhaseState:
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> PhaseState:
+        raw_status = d.get("status", PhaseStatus.NOT_STARTED)
+        try:
+            status = PhaseStatus(raw_status)
+        except ValueError:
+            raise StateError(f"Invalid phase status: {raw_status!r}")
+        completed = list(d.get("completed", []))
+        if not all(isinstance(x, str) for x in completed):
+            raise StateError("completed list must contain only strings")
+        failed = dict(d.get("failed", {}))
+        if not all(isinstance(k, str) and isinstance(v, str) for k, v in failed.items()):
+            raise StateError("failed dict must contain only string keys and values")
+        total = d.get("total", 0)
+        if isinstance(total, bool) or not isinstance(total, int) or total < 0:
+            raise StateError(f"Invalid total: {total!r}")
         return cls(
-            status=d.get("status", PhaseStatus.NOT_STARTED),
-            completed=list(d.get("completed", [])),
-            failed=dict(d.get("failed", {})),
-            total=d.get("total", 0),
+            status=status,
+            completed=completed,
+            failed=failed,
+            total=total,
         )
 
 
@@ -79,12 +93,18 @@ class ExperimentState:
     def from_dict(cls, d: dict[str, Any]) -> ExperimentState:
         if "experiment_id" not in d:
             raise StateError("State file missing required field: experiment_id")
+        exp_id = d["experiment_id"]
+        if not isinstance(exp_id, str) or not exp_id:
+            raise StateError(f"experiment_id must be a non-empty string, got {exp_id!r}")
+        shuffle = d.get("shuffle_mapping", {})
+        if not all(isinstance(k, str) and isinstance(v, str) for k, v in shuffle.items()):
+            raise StateError("shuffle_mapping must contain only string keys and values")
         return cls(
-            experiment_id=d["experiment_id"],
+            experiment_id=exp_id,
             generate=PhaseState.from_dict(d.get("generate", {})),
             review=PhaseState.from_dict(d.get("review", {})),
             cost=d.get("cost", {}),
-            shuffle_mapping=d.get("shuffle_mapping", {}),
+            shuffle_mapping=shuffle,
         )
 
 

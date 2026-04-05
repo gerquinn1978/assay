@@ -7,7 +7,6 @@ TaskGroup + Semaphore + pause/stop/budget + content retry handling.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,8 +14,9 @@ from pathlib import Path
 import click
 
 from assay.engine.audit import AuditLogger
-from assay.engine.cost import CostTracker
-from assay.engine.dispatcher import dispatch_items
+from assay.engine.cost import CostTracker, provisional_cost
+from assay.engine.dispatcher import collect_stream, dispatch_items
+from assay.errors import BudgetExceededError
 from assay.engine.progress import format_budget, format_complete, format_pause, format_progress
 from assay.engine.signals import PauseController
 from assay.engine.state import ExperimentState, PhaseStatus, load_state, save_state
@@ -107,7 +107,7 @@ async def run_generate(
         state = ExperimentState(experiment_id=exp_dir.name)
 
     # Write .last-experiment pointer (I6)
-    pointer_path = output_base / ".last-experiment"
+    pointer_path = exp_dir.parent / ".last-experiment"
     pointer_path.write_text(exp_dir.name, encoding="utf-8")
 
     artefacts_dir = exp_dir / "artefacts"
@@ -134,11 +134,38 @@ async def run_generate(
 
     async def process_fn(
         item_id: str,
-        provider: object,
-        semaphore: asyncio.Semaphore,
+        provider: LLMProvider,
     ) -> GenerateResult:
         item = work_lookup[item_id]
-        return await provider.generate(  # type: ignore[union-attr]
+        if config.streaming:
+            stream = await provider.generate_stream(
+                model=item.model,
+                system_prompt=item.system_prompt,
+                user_prompt=item.user_prompt,
+            )
+
+            def _budget_check(inp: int, out: int) -> bool:
+                if cost_tracker.budget_limit is None:
+                    return False
+                cost = provisional_cost(item.provider_name, item.model, inp, out)
+                return cost_tracker.total_usd + cost >= cost_tracker.budget_limit
+
+            result, budget_hit = await collect_stream(
+                stream,
+                model=item.model,
+                provider=item.provider_name,
+                on_chunk=lambda chunk: click.echo(chunk.content, nl=False, err=True),
+                budget_check=_budget_check if config.budget_limit is not None else None,
+            )
+            click.echo("", err=True)  # newline after stream
+            if budget_hit:
+                raise BudgetExceededError(
+                    f"Budget exceeded during stream: ${cost_tracker.total_usd:.2f}",
+                    spent=cost_tracker.total_usd,
+                    limit=config.budget_limit,
+                )
+            return result
+        return await provider.generate(
             model=item.model,
             system_prompt=item.system_prompt,
             user_prompt=item.user_prompt,
@@ -184,6 +211,7 @@ async def run_generate(
         on_complete=on_complete,
         cost_tracker=cost_tracker,
         max_retries=config.max_retries,
+        max_backoff=config.max_backoff,
         pause_controller=ctrl,
         on_error=on_error,
     )
@@ -214,22 +242,13 @@ async def run_generate(
         )
     elif len(state.generate.completed) == len(all_work_items):
         state.generate.status = PhaseStatus.COMPLETED
-        # Get total tokens from cost tracker dict
-        total_input = sum(
-            int(p.get("input_tokens", 0))
-            for p in cost_tracker.to_dict().get("providers", {}).values()
-        )
-        total_output = sum(
-            int(p.get("output_tokens", 0))
-            for p in cost_tracker.to_dict().get("providers", {}).values()
-        )
         click.echo(
             format_complete(
                 phase="generate",
                 total_items=len(all_work_items),
                 total_cost_usd=cost_tracker.total_usd,
-                total_input_tokens=total_input,
-                total_output_tokens=total_output,
+                total_input_tokens=cost_tracker.total_input_tokens,
+                total_output_tokens=cost_tracker.total_output_tokens,
             ),
             err=True,
         )
@@ -237,7 +256,7 @@ async def run_generate(
             phase="generate",
             total_items=len(all_work_items),
             total_cost_usd=cost_tracker.total_usd,
-            total_tokens=total_input + total_output,
+            total_tokens=cost_tracker.total_tokens,
         )
     elif state.generate.failed:
         state.generate.status = PhaseStatus.PAUSED_ERROR
@@ -246,6 +265,7 @@ async def run_generate(
 
     state.cost = cost_tracker.to_dict()
     save_state(state, state_path)
+    audit.close()
 
     return GeneratePhaseResult(
         experiment_dir=exp_dir,

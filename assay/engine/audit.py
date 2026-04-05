@@ -30,8 +30,12 @@ class AuditLogger:
         if self._handle and not self._handle.closed:
             self._handle.close()
 
-    def __del__(self) -> None:
+    def __enter__(self) -> AuditLogger:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
         self.close()
+
 
     def _write_event(self, event: dict) -> None:
         """Append a single event as a JSON line, flushed immediately."""
@@ -48,70 +52,7 @@ class AuditLogger:
             }
         )
 
-    def log_generate_call(
-        self,
-        *,
-        item_id: str,
-        group: str,
-        provider: str,
-        model: str,
-        prompt: str,
-        started: datetime,
-        completed: datetime,
-        input_tokens: int,
-        output_tokens: int,
-        cost_usd: float,
-    ) -> None:
-        """Log a generate_call event."""
-        self._write_event(
-            {
-                "event": "generate_call",
-                "item_id": item_id,
-                "group": group,
-                "provider": provider,
-                "model": model,
-                "prompt_hash": compute_hash(prompt),
-                "started": started.isoformat(),
-                "completed": completed.isoformat(),
-                "input_tokens": input_tokens,
-                "output_tokens": output_tokens,
-                "cost_usd": cost_usd,
-            }
-        )
 
-    def log_review_call(
-        self,
-        *,
-        artefact_id: str,
-        review_config: str,
-        reviewer: int,
-        provider: str,
-        model: str,
-        prompt: str,
-        started: datetime,
-        completed: datetime,
-        input_tokens: int,
-        output_tokens: int,
-        cost_usd: float,
-    ) -> None:
-        """Log a review_call event with blindness_verified flag."""
-        self._write_event(
-            {
-                "event": "review_call",
-                "artefact_id": artefact_id,
-                "review_config": review_config,
-                "reviewer": reviewer,
-                "provider": provider,
-                "model": model,
-                "prompt_hash": compute_hash(prompt),
-                "blindness_verified": True,
-                "started": started.isoformat(),
-                "completed": completed.isoformat(),
-                "input_tokens": input_tokens,
-                "output_tokens": output_tokens,
-                "cost_usd": cost_usd,
-            }
-        )
 
     def log_pause(self, *, reason: str, progress: int) -> None:
         """Log a pause event."""

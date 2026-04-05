@@ -3,6 +3,7 @@
 Test cases: TC-EP-10-01, -02, TC-EP-11-01, -02, -03
 """
 
+import asyncio
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -124,11 +125,38 @@ async def test_with_retry_exponential_backoff():
     with patch("assay.engine.retry.asyncio.sleep", new_callable=AsyncMock) as mock_sleep:
         await with_retry(fn, max_retries=3, item_id="test-01")
 
-    # Delays: 2^0=1, 2^1=2, 2^2=4
-    assert mock_sleep.call_count == 3
-    assert mock_sleep.call_args_list[0].args[0] == 1
-    assert mock_sleep.call_args_list[1].args[0] == 2
-    assert mock_sleep.call_args_list[2].args[0] == 4
+    # Delays: 2^0=1s (1 call), 2^1=2s (2 calls), 2^2=4s (4 calls) = 7 total
+    assert mock_sleep.call_count == 7
+    # Each call sleeps 1 second
+    for call in mock_sleep.call_args_list:
+        assert call.args[0] == 1
+
+
+@pytest.mark.asyncio
+async def test_retry_aborts_on_pause_during_backoff():
+    """TC-EP-8-05: Pause during backoff cancels pending retry."""
+    from assay.engine.retry import with_retry
+
+    call_count = 0
+
+    async def fn():
+        nonlocal call_count
+        call_count += 1
+        raise ProviderError("rate limit", provider="test", retryable=True)
+
+    def pause_after_first():
+        # Simulate pause being triggered during the first backoff
+        return call_count >= 1
+
+    with patch("assay.engine.retry.asyncio.sleep", new_callable=AsyncMock):
+        with pytest.raises(ProviderError, match="rate limit"):
+            await with_retry(
+                fn, max_retries=5, item_id="test-pause",
+                pause_check=pause_after_first,
+            )
+
+    # First attempt fails, then pause detected during backoff — no further attempts
+    assert call_count == 1
 
 
 # --- Content error detection tests ---

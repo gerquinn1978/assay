@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field
+from types import MappingProxyType
 
 
 @dataclass(frozen=True)
@@ -44,4 +45,21 @@ class ExperimentConfig:
     description: str | None = None
     budget_limit: float | None = None
     max_retries: int = 3
-    concurrency: dict[str, int] = field(default_factory=dict)
+    timeout: float = 120.0
+    max_backoff: float = 60.0
+    streaming: bool = False  # Applies to generate phase only; review always uses non-streaming
+    concurrency: MappingProxyType[str, int] = field(
+        default_factory=lambda: MappingProxyType({}),
+        hash=False,
+    )
+
+    def required_providers(self) -> frozenset[str]:
+        """Collect all provider names needed by this config."""
+        needed = {self.default_provider}
+        for pg in self.producer_groups:
+            if pg.provider:
+                needed.add(pg.provider)
+        for rc in self.review_configs:
+            if rc.provider:
+                needed.add(rc.provider)
+        return frozenset(needed)

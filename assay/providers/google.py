@@ -1,29 +1,20 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from typing import TYPE_CHECKING, Any
 
-import google.generativeai as genai
-from google.api_core import exceptions as google_exceptions
+import httpx
+from google import genai
+from google.genai import errors as genai_errors, types
 
 from assay.errors import ProviderError
 from assay.providers.base import GenerateResult, StreamChunk
 
-if TYPE_CHECKING:
-    pass
-
 
 class GoogleProvider:
-    def __init__(self, model: genai.GenerativeModel | None = None):
-        self._model = model
-
-    def _get_model(self, model: str, system_prompt: str | None) -> genai.GenerativeModel:
-        if self._model is not None:
-            return self._model
-        kwargs: dict[str, Any] = {"model_name": model}
-        if system_prompt is not None:
-            kwargs["system_instruction"] = system_prompt
-        return genai.GenerativeModel(**kwargs)
+    def __init__(self, client: genai.Client | None = None, timeout: float = 120.0):
+        self._client = client or genai.Client(
+            http_options=types.HttpOptions(timeout=round(timeout * 1000)),
+        )
 
     async def generate(
         self,
@@ -31,19 +22,32 @@ class GoogleProvider:
         system_prompt: str | None,
         user_prompt: str,
     ) -> GenerateResult:
-        gmodel = self._get_model(model, system_prompt)
+        config = types.GenerateContentConfig()
+        if system_prompt is not None:
+            config.system_instruction = system_prompt
 
         try:
-            response = await gmodel.generate_content_async(user_prompt)
-        except google_exceptions.GoogleAPICallError as e:
+            response = await self._client.aio.models.generate_content(
+                model=model,
+                contents=user_prompt,
+                config=config,
+            )
+        except genai_errors.ClientError as e:
+            raise ProviderError(str(e), provider="google", retryable=False) from e
+        except genai_errors.ServerError as e:
             raise ProviderError(str(e), provider="google", retryable=True) from e
-        except google_exceptions.GoogleAPIError as e:
+        except genai_errors.APIError as e:
+            raise ProviderError(str(e), provider="google", retryable=True) from e
+        except httpx.HTTPError as e:
             raise ProviderError(str(e), provider="google", retryable=True) from e
 
+        input_tokens = response.usage_metadata.prompt_token_count or 0
+        output_tokens = response.usage_metadata.candidates_token_count or 0
+
         return GenerateResult(
-            content=response.text,
-            input_tokens=response.usage_metadata.prompt_token_count,
-            output_tokens=response.usage_metadata.candidates_token_count,
+            content=response.text or "",
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
             model=model,
             provider="google",
         )
@@ -54,29 +58,37 @@ class GoogleProvider:
         system_prompt: str | None,
         user_prompt: str,
     ) -> AsyncIterator[StreamChunk]:
-        gmodel = self._get_model(model, system_prompt)
-
-        try:
-            response = await gmodel.generate_content_async(user_prompt, stream=True)
-        except google_exceptions.GoogleAPICallError as e:
-            raise ProviderError(str(e), provider="google", retryable=True) from e
-        except google_exceptions.GoogleAPIError as e:
-            raise ProviderError(str(e), provider="google", retryable=True) from e
+        config = types.GenerateContentConfig()
+        if system_prompt is not None:
+            config.system_instruction = system_prompt
 
         input_tokens = 0
         output_tokens = 0
 
-        async for chunk in response:
-            if chunk.text:
-                yield StreamChunk(
-                    content=chunk.text,
-                    input_tokens=input_tokens,
-                    output_tokens=output_tokens,
-                    done=False,
-                )
-            if chunk.usage_metadata:
-                input_tokens = chunk.usage_metadata.prompt_token_count
-                output_tokens = chunk.usage_metadata.candidates_token_count
+        try:
+            async for chunk in self._client.aio.models.generate_content_stream(
+                model=model,
+                contents=user_prompt,
+                config=config,
+            ):
+                if chunk.text:
+                    yield StreamChunk(
+                        content=chunk.text,
+                        input_tokens=input_tokens,
+                        output_tokens=output_tokens,
+                        done=False,
+                    )
+                if chunk.usage_metadata:
+                    input_tokens = chunk.usage_metadata.prompt_token_count or 0
+                    output_tokens = chunk.usage_metadata.candidates_token_count or 0
+        except genai_errors.ClientError as e:
+            raise ProviderError(str(e), provider="google", retryable=False) from e
+        except genai_errors.ServerError as e:
+            raise ProviderError(str(e), provider="google", retryable=True) from e
+        except genai_errors.APIError as e:
+            raise ProviderError(str(e), provider="google", retryable=True) from e
+        except httpx.HTTPError as e:
+            raise ProviderError(str(e), provider="google", retryable=True) from e
 
         yield StreamChunk(
             content="",

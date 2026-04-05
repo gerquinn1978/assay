@@ -1,4 +1,5 @@
 from collections.abc import AsyncIterator
+from typing import Any
 
 import anthropic
 
@@ -7,8 +8,8 @@ from assay.providers.base import GenerateResult, StreamChunk
 
 
 class AnthropicProvider:
-    def __init__(self, client: anthropic.AsyncAnthropic | None = None):
-        self._client = client or anthropic.AsyncAnthropic()
+    def __init__(self, client: anthropic.AsyncAnthropic | None = None, timeout: float = 120.0):
+        self._client = client or anthropic.AsyncAnthropic(timeout=timeout)
 
     async def generate(
         self,
@@ -16,7 +17,7 @@ class AnthropicProvider:
         system_prompt: str | None,
         user_prompt: str,
     ) -> GenerateResult:
-        kwargs: dict = {
+        kwargs: dict[str, Any] = {
             "model": model,
             "max_tokens": 4096,
             "messages": [{"role": "user", "content": user_prompt}],
@@ -31,12 +32,13 @@ class AnthropicProvider:
         except anthropic.RateLimitError as e:
             raise ProviderError(str(e), provider="anthropic", retryable=True) from e
         except anthropic.APIStatusError as e:
-            raise ProviderError(str(e), provider="anthropic", retryable=True) from e
+            retryable = e.status_code in (429, 500, 502, 503, 529)
+            raise ProviderError(str(e), provider="anthropic", retryable=retryable) from e
         except anthropic.APIConnectionError as e:
             raise ProviderError(str(e), provider="anthropic", retryable=True) from e
 
         return GenerateResult(
-            content=response.content[0].text if response.content else "",
+            content=next((b.text for b in response.content if b.type == "text"), ""),
             input_tokens=response.usage.input_tokens,
             output_tokens=response.usage.output_tokens,
             model=response.model,
@@ -49,7 +51,7 @@ class AnthropicProvider:
         system_prompt: str | None,
         user_prompt: str,
     ) -> AsyncIterator[StreamChunk]:
-        kwargs: dict = {
+        kwargs: dict[str, Any] = {
             "model": model,
             "max_tokens": 4096,
             "messages": [{"role": "user", "content": user_prompt}],
@@ -65,7 +67,7 @@ class AnthropicProvider:
                 async for event in s:
                     if event.type == "message_start":
                         input_tokens = event.message.usage.input_tokens
-                    elif event.type == "content_block_delta":
+                    elif event.type == "content_block_delta" and hasattr(event.delta, "text"):
                         yield StreamChunk(
                             content=event.delta.text,
                             input_tokens=input_tokens,
@@ -79,7 +81,8 @@ class AnthropicProvider:
         except anthropic.RateLimitError as e:
             raise ProviderError(str(e), provider="anthropic", retryable=True) from e
         except anthropic.APIStatusError as e:
-            raise ProviderError(str(e), provider="anthropic", retryable=True) from e
+            retryable = e.status_code in (429, 500, 502, 503, 529)
+            raise ProviderError(str(e), provider="anthropic", retryable=retryable) from e
         except anthropic.APIConnectionError as e:
             raise ProviderError(str(e), provider="anthropic", retryable=True) from e
 

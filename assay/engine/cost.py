@@ -6,14 +6,17 @@ accumulates costs across calls, and enforces optional budget limits.
 
 from __future__ import annotations
 
+import logging
 import math
 from importlib import resources
 from typing import Any
 
 import yaml
 
-from assay.errors import BudgetExceededError
+from assay.errors import BudgetExceededError, StateError
 from assay.providers.base import GenerateResult
+
+logger = logging.getLogger(__name__)
 
 
 def _load_pricing() -> dict[str, dict[str, dict[str, float]]]:
@@ -25,15 +28,38 @@ def _load_pricing() -> dict[str, dict[str, dict[str, float]]]:
 PRICING: dict[str, dict[str, dict[str, float]]] = _load_pricing()
 
 
-def calculate_cost(result: GenerateResult) -> float:
+def calculate_cost(result: GenerateResult, warned: set[tuple[str, str]] | None = None) -> float:
     """Calculate USD cost from a GenerateResult's token counts.
 
-    Returns 0.0 for unknown provider/model combinations.
+    Returns 0.0 and logs a warning for unknown provider/model combinations.
+    Pass a `warned` set to suppress duplicate warnings within a tracker's lifetime.
     """
-    prices = PRICING.get(result.provider, {}).get(result.model, {"input": 0.0, "output": 0.0})
+    provider_pricing = PRICING.get(result.provider, {})
+    model_pricing = provider_pricing.get(result.model)
+    if model_pricing is None:
+        if warned is not None:
+            key = (result.provider, result.model)
+            if key not in warned:
+                warned.add(key)
+                logger.warning(
+                    "No pricing for %s/%s — cost will be reported as $0.00. "
+                    "Update assay/data/pricing.yaml to track costs for this model.",
+                    result.provider,
+                    result.model,
+                )
+        return 0.0
     return (
-        result.input_tokens * prices["input"] + result.output_tokens * prices["output"]
+        result.input_tokens * model_pricing["input"]
+        + result.output_tokens * model_pricing["output"]
     ) / 1_000_000
+
+
+def provisional_cost(provider: str, model: str, input_tokens: int, output_tokens: int) -> float:
+    """Estimate cost from raw token counts without a GenerateResult."""
+    model_pricing = PRICING.get(provider, {}).get(model)
+    if model_pricing is None:
+        return 0.0
+    return (input_tokens * model_pricing["input"] + output_tokens * model_pricing["output"]) / 1_000_000
 
 
 class CostTracker:
@@ -43,6 +69,7 @@ class CostTracker:
         self._budget_limit = budget_limit
         self._total_usd: float = 0.0
         self._providers: dict[str, dict[str, int | float]] = {}
+        self._warned_models: set[tuple[str, str]] = set()
 
     @property
     def total_usd(self) -> float:
@@ -54,7 +81,7 @@ class CostTracker:
 
     def record(self, result: GenerateResult) -> None:
         """Record cost from an API call result."""
-        cost = calculate_cost(result)
+        cost = calculate_cost(result, warned=self._warned_models)
         self._total_usd += cost
 
         if result.provider not in self._providers:
@@ -89,6 +116,21 @@ class CostTracker:
         self.record(result)
         self.check_budget()
 
+    @property
+    def total_input_tokens(self) -> int:
+        """Sum of input tokens across all providers."""
+        return sum(int(p.get("input_tokens", 0)) for p in self._providers.values())
+
+    @property
+    def total_output_tokens(self) -> int:
+        """Sum of output tokens across all providers."""
+        return sum(int(p.get("output_tokens", 0)) for p in self._providers.values())
+
+    @property
+    def total_tokens(self) -> int:
+        """Sum of all tokens across all providers."""
+        return self.total_input_tokens + self.total_output_tokens
+
     def to_dict(self) -> dict[str, Any]:
         """Serialize to a dict for state persistence."""
         return {
@@ -104,9 +146,23 @@ class CostTracker:
         """
         tracker = cls(budget_limit=budget_limit)
         total = data.get("total_usd", 0.0)
-        if not isinstance(total, (int, float)) or total < 0 or not math.isfinite(total):
-            raise ValueError(f"Invalid total_usd in state: {total}")
+        if isinstance(total, bool) or not isinstance(total, (int, float)) or total < 0 or not math.isfinite(total):
+            raise StateError(f"Invalid total_usd in state: {total}")
         tracker._total_usd = total
         for name, provider_data in data.get("providers", {}).items():
-            tracker._providers[name] = dict(provider_data)
+            # Validate per-provider fields (finding 7: prevent poisoned state)
+            validated: dict[str, int | float] = {}
+            for field_name, field_type in [
+                ("input_tokens", int),
+                ("output_tokens", int),
+                ("usd", float),
+            ]:
+                val = provider_data.get(field_name, 0)
+                if isinstance(val, bool) or not isinstance(val, (int, float)):
+                    raise StateError(f"Invalid {field_name} for provider {name}: {val}")
+                num = field_type(val)
+                if num < 0 or not math.isfinite(num):
+                    raise StateError(f"Invalid {field_name} for provider {name}: {val}")
+                validated[field_name] = num
+            tracker._providers[name] = validated
         return tracker

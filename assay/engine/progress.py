@@ -48,8 +48,16 @@ def format_budget(
     cost_usd: float,
     budget_limit: float,
 ) -> str:
-    """Format budget-exceeded message."""
+    """Format budget-exceeded message with estimated cost to complete."""
     label = "artefacts generated" if phase == "generate" else "reviews completed"
+    remaining = total - completed
+    if completed > 0 and remaining > 0:
+        est_remaining = (cost_usd / completed) * remaining
+        return (
+            f"Budget limit reached: ${cost_usd:.2f} / ${budget_limit:.2f}. "
+            f"{completed}/{total} {label}. "
+            f"Est. ${est_remaining:.2f} to complete remaining {remaining}."
+        )
     return (
         f"Budget limit reached: ${cost_usd:.2f} / ${budget_limit:.2f}. {completed}/{total} {label}."
     )

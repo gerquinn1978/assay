@@ -1,11 +1,16 @@
 import asyncio
+import logging
+import os
 from pathlib import Path
 
 import click
+from dotenv import dotenv_values
 
 from assay.config import load_config
 from assay.errors import ConfigError, StateError
 from assay.providers.factory import create_providers
+
+logger = logging.getLogger(__name__)
 
 
 def _find_experiment_dir(config_path: Path) -> Path | None:
@@ -13,36 +18,48 @@ def _find_experiment_dir(config_path: Path) -> Path | None:
 
     Checks .last-experiment pointer first (I6), then falls back to glob.
     """
-    output_dir = config_path.parent
-    pointer = output_dir / ".last-experiment"
+    experiments_dir = config_path.parent / "experiments"
+    if not experiments_dir.is_dir():
+        return None
+    pointer = experiments_dir / ".last-experiment"
     if pointer.exists():
         name = pointer.read_text(encoding="utf-8").strip()
-        candidate = output_dir / name
-        if candidate.is_dir() and (candidate / "state.json").exists():
-            return candidate
+        if name and Path(name).name == name:  # No path separators
+            candidate = experiments_dir / name
+            if (
+                candidate.resolve().is_relative_to(experiments_dir.resolve())
+                and candidate.is_dir()
+                and (candidate / "state.json").exists()
+            ):
+                return candidate
 
-    exp_dirs = sorted(output_dir.glob("*-*-*"), reverse=True)
+    exp_dirs = sorted(experiments_dir.glob("*-*-*"), key=lambda d: d.stat().st_mtime, reverse=True)
     for d in exp_dirs:
         if d.is_dir() and (d / "state.json").exists():
             return d
     return None
 
 
-def _get_needed_providers(config) -> set[str]:
-    """Collect all provider names needed by the config."""
-    needed = {config.default_provider}
-    for pg in config.producer_groups:
-        if pg.provider:
-            needed.add(pg.provider)
-    for rc in config.review_configs:
-        if rc.provider:
-            needed.add(rc.provider)
-    return needed
+
+def _load_env() -> None:
+    """Load .env from cwd and report which keys were set (not the values)."""
+    env_path = Path.cwd() / ".env"
+    if not env_path.is_file():
+        return
+    values = dotenv_values(env_path)
+    loaded = []
+    for key, val in values.items():
+        if val is not None:
+            os.environ.setdefault(key, val)
+            loaded.append(key)
+    if loaded:
+        logger.debug("Loaded from .env: %s", ", ".join(loaded))
 
 
 @click.group()
 def cli() -> None:
     """Assay — LLM experiment runner."""
+    _load_env()
 
 
 @cli.command()
@@ -55,6 +72,7 @@ def generate(config: str, resume: bool) -> None:
     config_path = Path(config)
     try:
         cfg = load_config(config_path)
+        providers = create_providers(cfg.required_providers(), timeout=cfg.timeout)
     except ConfigError as e:
         click.echo(str(e), err=True)
         raise SystemExit(1)
@@ -68,8 +86,6 @@ def generate(config: str, resume: bool) -> None:
             click.echo("No experiment directory found to resume.", err=True)
             raise SystemExit(1)
         click.echo(f"Resuming from {resume_dir.name}")
-
-    providers = create_providers(_get_needed_providers(cfg))
 
     from assay.engine.generator import run_generate
 
@@ -91,6 +107,7 @@ def review(config: str, resume: bool) -> None:
     config_path = Path(config)
     try:
         cfg = load_config(config_path)
+        providers = create_providers(cfg.required_providers(), timeout=cfg.timeout)
     except ConfigError as e:
         click.echo(str(e), err=True)
         raise SystemExit(1)
@@ -99,8 +116,6 @@ def review(config: str, resume: bool) -> None:
     if exp_dir is None:
         click.echo("No experiment directory found. Run 'generate' first.", err=True)
         raise SystemExit(1)
-
-    providers = create_providers(_get_needed_providers(cfg))
 
     from assay.engine.reviewer import run_review
 

@@ -22,7 +22,7 @@ def create_experiment_dir(
     """
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     name = sanitise_name(experiment_name or "experiment")
-    exp_dir = base_dir / f"{name}-{timestamp}"
+    exp_dir = base_dir / "experiments" / f"{name}-{timestamp}"
     exp_dir.mkdir(parents=True)
     (exp_dir / "artefacts").mkdir()
     (exp_dir / "reviews").mkdir()
@@ -30,9 +30,13 @@ def create_experiment_dir(
     return exp_dir
 
 
-def _validate_path(file_path: Path, parent_dir: Path) -> None:
-    """Validate that file_path resolves within parent_dir (C2)."""
-    if file_path.resolve().parent != parent_dir.resolve():
+def validate_path(file_path: Path, parent_dir: Path) -> None:
+    """Validate that file_path resolves within parent_dir (C2).
+
+    Uses containment check (is_relative_to) rather than exact-parent equality,
+    so nested subdirectories are also validated correctly.
+    """
+    if not file_path.resolve().is_relative_to(parent_dir.resolve()):
         raise ValueError(f"Path traversal detected: {file_path} not in {parent_dir}")
 
 
@@ -55,6 +59,6 @@ def write_artefact(artefacts_dir: Path, artefact_id: str, content: str) -> Path:
     """Write an artefact file and return its path."""
     safe_id = sanitise_name(artefact_id)
     path = artefacts_dir / f"{safe_id}.txt"
-    _validate_path(path, artefacts_dir)
+    validate_path(path, artefacts_dir)
     atomic_write_text(path, content)
     return path

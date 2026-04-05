@@ -48,7 +48,7 @@ async def test_dispatch_processes_all_items():
 
     results = []
 
-    async def process_fn(item_id: str, provider, semaphore):
+    async def process_fn(item_id: str, provider):
         return _make_result(content=f"result-{item_id}")
 
     async def on_complete(item_id: str, result: GenerateResult):
@@ -79,7 +79,7 @@ async def test_dispatch_stops_on_pause():
     results = []
     ctrl = PauseController()
 
-    async def process_fn(item_id: str, provider, semaphore):
+    async def process_fn(item_id: str, provider):
         if item_id == "item-02":
             ctrl.pause()
         return _make_result()
@@ -92,7 +92,7 @@ async def test_dispatch_stops_on_pause():
     providers = {"test": AsyncMock()}
     cost_tracker = CostTracker()
 
-    await dispatch_items(
+    info = await dispatch_items(
         items=items,
         providers=providers,
         concurrency={"test": 1},  # Sequential
@@ -105,6 +105,8 @@ async def test_dispatch_stops_on_pause():
 
     # item-03 should not be processed
     assert "item-03" not in results
+    assert info.paused is True
+    assert info.stopped is False
 
 
 @pytest.mark.asyncio
@@ -116,7 +118,7 @@ async def test_dispatch_stops_on_stop():
     ctrl = PauseController()
     ctrl.stop()
 
-    async def process_fn(item_id: str, provider, semaphore):
+    async def process_fn(item_id: str, provider):
         return _make_result()
 
     async def on_complete(item_id: str, result: GenerateResult):
@@ -126,7 +128,7 @@ async def test_dispatch_stops_on_stop():
     providers = {"test": AsyncMock()}
     cost_tracker = CostTracker()
 
-    await dispatch_items(
+    info = await dispatch_items(
         items=items,
         providers=providers,
         concurrency={"test": 5},
@@ -138,6 +140,8 @@ async def test_dispatch_stops_on_stop():
     )
 
     assert results == []
+    assert info.stopped is True
+    assert info.paused is False
 
 
 @pytest.mark.asyncio
@@ -149,7 +153,7 @@ async def test_dispatch_budget_enforcement():
     # Budget of $0.001 — will be exceeded after first item
     cost_tracker = CostTracker(budget_limit=0.001)
 
-    async def process_fn(item_id: str, provider, semaphore):
+    async def process_fn(item_id: str, provider):
         # Use a known provider/model so cost calculation works
         return GenerateResult(
             content="ok",
@@ -176,9 +180,8 @@ async def test_dispatch_budget_enforcement():
     )
 
     assert info.budget_exceeded is True
-    # First item processed, budget exceeded, subsequent items skipped
-    assert len(results) >= 1
-    assert len(results) < 3
+    # Sequential (concurrency=1) — exactly 1 completes before budget fires
+    assert len(results) == 1
 
 
 @pytest.mark.asyncio
@@ -188,7 +191,7 @@ async def test_dispatch_content_retry():
 
     call_count = 0
 
-    async def process_fn(item_id: str, provider, semaphore):
+    async def process_fn(item_id: str, provider):
         nonlocal call_count
         call_count += 1
         if call_count == 1:
@@ -228,7 +231,7 @@ async def test_dispatch_provider_error_recorded():
 
     errors = []
 
-    async def process_fn(item_id: str, provider, semaphore):
+    async def process_fn(item_id: str, provider):
         raise ProviderError("API down", provider="test", retryable=False)
 
     async def on_complete(item_id: str, result: GenerateResult):
@@ -261,7 +264,7 @@ async def test_dispatch_returns_info():
     """dispatch_items returns DispatchInfo with counts."""
     from assay.engine.dispatcher import dispatch_items
 
-    async def process_fn(item_id: str, provider, semaphore):
+    async def process_fn(item_id: str, provider):
         return _make_result()
 
     async def on_complete(item_id: str, result: GenerateResult):
@@ -284,3 +287,41 @@ async def test_dispatch_returns_info():
     assert info.completed == 2
     assert info.failed == 0
     assert info.budget_exceeded is False
+    assert info.paused is False
+    assert info.stopped is False
+
+
+@pytest.mark.asyncio
+async def test_dispatch_multi_provider():
+    """dispatch_items routes items to correct providers."""
+    from assay.engine.dispatcher import dispatch_items
+
+    routed: dict[str, object] = {}
+
+    async def process_fn(item_id: str, provider):
+        routed[item_id] = provider
+        return _make_result()
+
+    async def on_complete(item_id: str, result: GenerateResult):
+        pass
+
+    provider_a = AsyncMock()
+    provider_b = AsyncMock()
+    items = [("a1", "alpha"), ("b1", "beta"), ("a2", "alpha")]
+    providers = {"alpha": provider_a, "beta": provider_b}
+    cost_tracker = CostTracker()
+
+    info = await dispatch_items(
+        items=items,
+        providers=providers,
+        concurrency={"alpha": 5, "beta": 5},
+        process_fn=process_fn,
+        on_complete=on_complete,
+        cost_tracker=cost_tracker,
+        max_retries=3,
+    )
+
+    assert info.completed == 3
+    assert routed["a1"] is provider_a
+    assert routed["b1"] is provider_b
+    assert routed["a2"] is provider_a
