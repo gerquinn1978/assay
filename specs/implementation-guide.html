@@ -1,0 +1,714 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Assay — Implementation Guide</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html { font-size: 16px; -webkit-font-smoothing: antialiased; }
+
+    body {
+      font-family: "ET Book", Palatino, "Palatino Linotype", "Book Antiqua", Georgia, serif;
+      color: #111;
+      background: #fffff8;
+      line-height: 1.6;
+      padding: 2rem 1rem 6rem;
+      max-width: 1480px;
+      margin: 0 auto;
+    }
+
+    h1 { font-size: 2.4rem; font-weight: 400; letter-spacing: -0.02em; margin-bottom: 0.4rem; color: #111; }
+    h2 { font-size: 1.5rem; font-weight: 400; font-style: italic; margin-top: 3rem; margin-bottom: 1rem; color: #111; border-bottom: 1px solid #ccc; padding-bottom: 0.3rem; }
+    h3 { font-size: 1.15rem; font-weight: 600; margin-top: 2rem; margin-bottom: 0.6rem; color: #333; }
+    p, li { font-size: 1rem; line-height: 1.7; margin-bottom: 0.8rem; max-width: 780px; }
+    ul, ol { padding-left: 1.4rem; margin-bottom: 1.2rem; }
+    li { margin-bottom: 0.4rem; }
+    .subtitle { font-size: 1.1rem; font-style: italic; color: #555; margin-bottom: 2.5rem; max-width: 780px; }
+    .date { font-size: 0.9rem; color: #888; margin-bottom: 0.2rem; }
+
+    nav.toc { position: fixed; top: 2rem; left: 2rem; width: 220px; max-height: calc(100vh - 4rem); overflow-y: auto; background: #fffff8; border-right: 2px solid #ddd; padding: 1rem 1rem 1rem 0; font-size: 0.82rem; line-height: 1.6; z-index: 100; }
+    nav.toc .toc-title { font-weight: 600; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.08em; color: #999; margin-bottom: 0.6rem; }
+    nav.toc a { color: #555; text-decoration: none; display: block; padding: 0.15rem 0; transition: color 0.15s; }
+    nav.toc a:hover { color: #111; }
+    nav.toc a.active { color: #111; font-weight: 600; }
+    nav.toc .toc-h3 { padding-left: 0.8rem; font-size: 0.78rem; color: #888; }
+    nav.toc .toc-h3:hover { color: #555; }
+    main { max-width: 1000px; margin-left: 260px; }
+
+    .sidenote { float: right; clear: right; width: 220px; margin-right: -260px; font-size: 0.82rem; line-height: 1.5; color: #666; padding-left: 1rem; border-left: 2px solid #e0e0e0; }
+
+    table { border-collapse: collapse; margin: 1.5rem 0 2rem; font-size: 0.92rem; line-height: 1.5; width: auto; min-width: 480px; }
+    thead th { text-align: left; font-weight: 600; padding: 0.5rem 1rem 0.5rem 0; border-bottom: 2px solid #333; color: #111; }
+    tbody td { padding: 0.45rem 1rem 0.45rem 0; border-bottom: 1px solid #e8e8e8; vertical-align: top; }
+    tbody tr:last-child td { border-bottom: 2px solid #333; }
+    tbody tr:nth-child(even) { background: #f9f9f4; }
+    caption { font-style: italic; font-size: 0.88rem; color: #666; text-align: left; margin-bottom: 0.4rem; }
+
+    pre { background: #f0f0e8; padding: 1rem; overflow-x: auto; font-family: "Menlo", "Consolas", monospace; font-size: 0.85rem; line-height: 1.5; margin: 1rem 0; max-width: 860px; border-radius: 2px; }
+    code { font-family: "Menlo", "Consolas", "Monaco", monospace; font-size: 0.88rem; background: #f0f0e8; padding: 0.1rem 0.35rem; border-radius: 2px; }
+    pre code { background: none; padding: 0; }
+
+    .chunk { background: #f7f7f0; border-left: 3px solid #999; padding: 0.8rem 1rem; margin: 1rem 0 1.2rem; max-width: 860px; }
+    .chunk-id { font-size: 0.78rem; font-weight: 600; color: #888; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.2rem; }
+    .chunk-name { font-weight: 600; margin-bottom: 0.5rem; color: #333; }
+
+    strong { font-weight: 600; }
+    em { font-style: italic; }
+    hr { border: none; border-top: 1px solid #ccc; margin: 2rem 0; }
+
+    @media (max-width: 1200px) {
+      nav.toc { position: static; width: 100%; max-height: none; border-right: none; border-bottom: 1px solid #ddd; padding: 1rem 0; margin-bottom: 2rem; }
+      main { margin-left: 0; }
+      .sidenote { float: none; width: 100%; margin: 0.8rem 0; padding: 0.6rem 0 0.6rem 1rem; }
+    }
+  </style>
+</head>
+<body>
+
+  <nav class="toc" id="toc">
+    <div class="toc-title">Contents</div>
+  </nav>
+
+  <main>
+    <p class="date">April 2026</p>
+    <h1>Assay</h1>
+    <p class="subtitle">Build phases, chunk decomposition, dependency ordering, and parallel work identification for <code>/gvm-build</code>.</p>
+
+    <!-- ════════════════════════════════════════ -->
+    <h2 id="expert-panel">Expert Panel</h2>
+
+    <table>
+      <thead>
+        <tr><th>Expert</th><th>Work</th><th>Role in This Document</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Paul Clements</td><td><em>Documenting Software Architectures</em> (2nd ed.)</td><td>View decomposition</td></tr>
+        <tr><td>Andrew Hunt &amp; David Thomas</td><td><em>The Pragmatic Programmer</em></td><td>Tracer bullets &mdash; build end-to-end thin slices first</td></tr>
+        <tr><td>Kent Beck</td><td><em>Test-Driven Development</em></td><td>Test co-location &mdash; tests alongside implementation</td></tr>
+        <tr><td>George Fairbanks</td><td><em>Just Enough Software Architecture</em></td><td>Risk-driven ordering &mdash; build the risky parts first</td></tr>
+      </tbody>
+    </table>
+
+    <!-- ════════════════════════════════════════ -->
+    <h2 id="build-philosophy">Build Philosophy</h2>
+
+    <p><strong>Tracer bullet first</strong> (Hunt &amp; Thomas): Phase 1 builds a thin end-to-end slice &mdash; config loading &rarr; provider call &rarr; file output &mdash; proving the architecture works before filling in complexity.</p>
+
+    <p><strong>Risk first</strong> (Fairbanks): Phase 2 tackles the state machine and pause/resume logic &mdash; the highest-risk component &mdash; before building the review and extract phases that depend on it.</p>
+
+    <p><strong>Tests co-located</strong> (Beck): Every chunk includes its tests. No separate &ldquo;write tests&rdquo; phase.</p>
+
+    <!-- ════════════════════════════════════════ -->
+    <h2 id="dependency-network">Dependency Network</h2>
+
+    <h3 id="dependency-matrix">Dependency Matrix</h3>
+
+    <table>
+      <thead>
+        <tr><th>Chunk</th><th>Depends On</th><th>Enables</th><th>Parallel With</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>P1-C01: Models &amp; config</td><td>&mdash;</td><td>All chunks</td><td>&mdash;</td></tr>
+        <tr><td>P1-C02: Provider base + Anthropic</td><td>P1-C01</td><td>P1-C03, P2-C01</td><td>&mdash;</td></tr>
+        <tr><td>P1-C03: OpenAI + Google adapters</td><td>P1-C02</td><td>P2-C01</td><td>&mdash;</td></tr>
+        <tr><td>P1-C04: CLI scaffold</td><td>P1-C01</td><td>P2-C01</td><td>P1-C03</td></tr>
+        <tr><td>P2-C01: Generator (basic)</td><td>P1-C02, P1-C04</td><td>P2-C02, P3-C01</td><td>&mdash;</td></tr>
+        <tr><td>P2-C02: State persistence + atomic writes</td><td>P2-C01</td><td>P2-C03</td><td>&mdash;</td></tr>
+        <tr><td>P2-C03: Pause/resume/stop</td><td>P2-C02</td><td>P2-C04</td><td>&mdash;</td></tr>
+        <tr><td>P2-C04: Cost tracking + budget</td><td>P2-C02</td><td>P3-C01</td><td>P2-C05</td></tr>
+        <tr><td>P2-C05: Retry + content error handling</td><td>P2-C01</td><td>P3-C01</td><td>P2-C04</td></tr>
+        <tr><td>P3-C01: Reviewer (shuffle + blindness)</td><td>P2-C01, P2-C02</td><td>P3-C02</td><td>&mdash;</td></tr>
+        <tr><td>P3-C02: Extractor (score parsing + CSV)</td><td>P3-C01</td><td>P3-C03</td><td>&mdash;</td></tr>
+        <tr><td>P3-C03: Audit trail</td><td>P2-C01, P3-C01</td><td>P4-C01</td><td>P3-C04</td></tr>
+        <tr><td>P3-C04: Progress reporting</td><td>P2-C01, P2-C04</td><td>P4-C01</td><td>P3-C03</td></tr>
+        <tr><td>P4-C01: Integration + verification</td><td>All above</td><td>P5-C01</td><td>&mdash;</td></tr>
+        <tr><td>P5-C01: Streaming + dispatch refactor</td><td>P4-C01</td><td>P5-C02</td><td>&mdash;</td></tr>
+        <tr><td>P5-C02: Integration wiring + hardening</td><td>P5-C01</td><td>P5-C03</td><td>&mdash;</td></tr>
+        <tr><td>P5-C03: Wire remaining gaps + state validation</td><td>P5-C02</td><td>P5-C04</td><td>&mdash;</td></tr>
+        <tr><td>P5-C04: Round 3 important fixes</td><td>P5-C03</td><td>&mdash;</td><td>&mdash;</td></tr>
+      </tbody>
+    </table>
+
+    <h3 id="dependency-diagram">Dependency Diagram</h3>
+
+<pre>Phase 1: Foundation
+  P1-C01 ─── P1-C02 ─── P1-C03
+      │          │
+      └── P1-C04 ┘
+              │
+Phase 2: Engine Core
+         P2-C01
+         ┌──┤──┐
+     P2-C02  P2-C05
+      ┌──┤
+  P2-C03  P2-C04
+      │      │
+Phase 3: Review + Output
+      └──P3-C01──P3-C02
+            │
+         P3-C03  P3-C04
+            │      │
+Phase 4: Integration
+         P4-C01
+            │
+Phase 5: Streaming + Hardening
+         P5-C01
+            │
+         P5-C02
+            │
+         P5-C03
+            │
+         P5-C04</pre>
+
+    <h3 id="critical-path">Critical Path</h3>
+
+    <p>P1-C01 &rarr; P1-C02 &rarr; P2-C01 &rarr; P2-C02 &rarr; P2-C03 &rarr; P3-C01 &rarr; P3-C02 &rarr; P4-C01 &rarr; P5-C01 &rarr; P5-C02 &rarr; P5-C03 &rarr; P5-C04</p>
+    <p>12 chunks on the critical path. Phases 1&ndash;4 complete (14/14 chunks). Phase 5 has 4 chunks: C01&ndash;C02 for streaming and initial hardening, C03&ndash;C04 for code review fix rounds 2 and 3.</p>
+
+    <p>This is 10 chunks on the critical path. Phases 1&ndash;4 are complete (14/14 chunks). Phase 5 adds 2 chunks to address code review findings and streaming support.</p>
+
+    <!-- ════════════════════════════════════════ -->
+    <h2 id="phase-1">Phase 1: Foundation</h2>
+
+    <p><strong>Deliverable:</strong> Config loading, one working provider adapter, CLI scaffold. After this phase, <code>assay generate</code> can parse a YAML config and make one Anthropic API call.</p>
+
+    <!-- P1-C01 -->
+    <h3 id="p1-c01">P1-C01: Models and Config</h3>
+
+    <div class="chunk">
+      <div class="chunk-id">P1-C01</div>
+      <div class="chunk-name">Models and Config</div>
+
+      <p><strong>Spec reference:</strong> Cross-cutting: Config Schema, Models</p>
+      <p><strong>Requirements:</strong> ED-1, ED-2, ED-3, ED-4, ED-5, ED-6, ED-7</p>
+      <p><strong>Tests:</strong> TC-ED-1-01, -02, -03, TC-ED-2-03, TC-ED-7-01, -02, -03</p>
+
+      <p><strong>Work:</strong></p>
+      <ul>
+        <li>Create project structure: <code>assay/</code> package with <code>__init__.py</code>, <code>__main__.py</code></li>
+        <li>Implement <code>models.py</code>: all dataclasses (ExperimentConfig, ProducerGroup, ReviewConfig, ScoreFormat, ScoreField)</li>
+        <li>Implement <code>config.py</code>: YAML loading with <code>yaml.safe_load()</code>, validation (all rules from cross-cutting spec), error collection</li>
+        <li>Tests: valid config loads, missing file, malformed YAML, validation errors (missing fields, invalid provider, zero sample_size)</li>
+      </ul>
+
+      <p><strong>Context to load:</strong> This guide + cross-cutting spec (Config Schema section)</p>
+    </div>
+
+    <!-- P1-C02 -->
+    <h3 id="p1-c02">P1-C02: Provider Base + Anthropic Adapter</h3>
+
+    <div class="chunk">
+      <div class="chunk-id">P1-C02</div>
+      <div class="chunk-name">Provider Base + Anthropic Adapter</div>
+
+      <p><strong>Spec reference:</strong> Cross-cutting: Provider Adapter Details, ADR-005</p>
+      <p><strong>Requirements:</strong> LP-1 (Anthropic), LP-2, LP-3, LP-4</p>
+      <p><strong>Tests:</strong> TC-LP-1-01, TC-LP-2-01, -02, TC-LP-3-01</p>
+
+      <p><strong>Work:</strong></p>
+      <ul>
+        <li>Implement <code>providers/base.py</code>: <code>LLMProvider</code> Protocol, <code>GenerateResult</code> dataclass, <code>StreamChunk</code> dataclass</li>
+        <li>Implement <code>providers/anthropic.py</code>: Anthropic adapter using <code>anthropic</code> SDK async client
+          <ul>
+            <li><code>generate()</code>: sends system_prompt + user_prompt, returns GenerateResult with token counts</li>
+            <li><code>generate_stream()</code>: async generator yielding StreamChunks</li>
+            <li>Error mapping: SDK exceptions &rarr; ProviderError (with retryable flag)</li>
+          </ul>
+        </li>
+        <li>Implement error types in a shared <code>errors.py</code></li>
+        <li>Tests: mock the Anthropic SDK, test successful call, missing API key, authentication error, token count extraction</li>
+      </ul>
+
+      <p><strong>Context to load:</strong> This guide + cross-cutting spec (Provider Adapter Details)</p>
+    </div>
+
+    <!-- P1-C03 -->
+    <h3 id="p1-c03">P1-C03: OpenAI + Google Adapters</h3>
+
+    <div class="chunk">
+      <div class="chunk-id">P1-C03</div>
+      <div class="chunk-name">OpenAI + Google Adapters</div>
+
+      <p><strong>Spec reference:</strong> Cross-cutting: Provider Adapter Details</p>
+      <p><strong>Requirements:</strong> LP-1 (OpenAI, Google)</p>
+      <p><strong>Tests:</strong> TC-LP-1-02, TC-LP-1-03</p>
+
+      <p><strong>Work:</strong></p>
+      <ul>
+        <li>Implement <code>providers/openai.py</code>: OpenAI adapter
+          <ul>
+            <li>System prompt as messages[0] role: &ldquo;system&rdquo;</li>
+            <li>Token counts from response.usage.prompt_tokens / completion_tokens</li>
+          </ul>
+        </li>
+        <li>Implement <code>providers/google.py</code>: Google Gemini adapter
+          <ul>
+            <li>System instruction parameter</li>
+            <li>Token counts from usage_metadata</li>
+          </ul>
+        </li>
+        <li>Tests: mock each SDK, test successful calls, token count mapping</li>
+      </ul>
+
+      <p><strong>Parallel with:</strong> P1-C04 (no dependency between them)</p>
+      <p><strong>Context to load:</strong> This guide + cross-cutting spec (Provider Adapter Details)</p>
+    </div>
+
+    <!-- P1-C04 -->
+    <h3 id="p1-c04">P1-C04: CLI Scaffold</h3>
+
+    <div class="chunk">
+      <div class="chunk-id">P1-C04</div>
+      <div class="chunk-name">CLI Scaffold</div>
+
+      <p><strong>Spec reference:</strong> Cross-cutting: ADR-002, Project Structure</p>
+      <p><strong>Requirements:</strong> EP-1</p>
+      <p><strong>Tests:</strong> TC-EP-1-01 (partial &mdash; just that the command exists and parses args)</p>
+
+      <p><strong>Work:</strong></p>
+      <ul>
+        <li>Implement <code>cli.py</code>: Click group with <code>generate</code>, <code>review</code>, <code>extract</code> subcommands</li>
+        <li>Each command: loads config, validates, calls the engine (placeholder for now)</li>
+        <li><code>--resume</code> flag on generate and review</li>
+        <li><code>__main__.py</code>: <code>from assay.cli import cli; cli()</code></li>
+        <li>Tests: commands parse arguments correctly, <code>--resume</code> flag is accepted</li>
+      </ul>
+
+      <p><strong>Parallel with:</strong> P1-C03</p>
+      <p><strong>Context to load:</strong> This guide + cross-cutting spec (CLI section)</p>
+    </div>
+
+    <!-- ════════════════════════════════════════ -->
+    <h2 id="phase-2">Phase 2: Engine Core</h2>
+
+    <p><strong>Deliverable:</strong> Working generate phase with state persistence, pause/resume/stop, cost tracking, and retry logic. After this phase, <code>assay generate</code> runs a full experiment with all resilience features.</p>
+
+    <!-- P2-C01 -->
+    <h3 id="p2-c01">P2-C01: Generator (Basic)</h3>
+
+    <div class="chunk">
+      <div class="chunk-id">P2-C01</div>
+      <div class="chunk-name">Generator (Basic)</div>
+
+      <p><strong>Spec reference:</strong> Execution Engine: Generate Phase, ADR-008</p>
+      <p><strong>Requirements:</strong> EP-2, EP-7</p>
+      <p><strong>Tests:</strong> TC-EP-2-01, TC-ED-2-01, -02, TC-EP-7-01, -02</p>
+
+      <p><strong>Work:</strong></p>
+      <ul>
+        <li>Implement <code>engine/generator.py</code>: async function that dispatches producer prompts
+          <ul>
+            <li>Build work items list from config (group &times; sample_size)</li>
+            <li>Use asyncio.Semaphore for concurrency control</li>
+            <li>Call provider adapter for each item</li>
+            <li>Save artefact to file via output writer</li>
+          </ul>
+        </li>
+        <li>Implement <code>output/writer.py</code>: create experiment directory, write artefact files</li>
+        <li>Wire CLI <code>generate</code> command to the generator</li>
+        <li>Tests: mock provider, verify correct number of artefacts, verify concurrency limit (test with semaphore counts)</li>
+      </ul>
+
+      <p><strong>Context to load:</strong> This guide + execution engine spec (Generate Phase) + cross-cutting spec (ADR-008)</p>
+    </div>
+
+    <!-- P2-C02 -->
+    <h3 id="p2-c02">P2-C02: State Persistence + Atomic Writes</h3>
+
+    <div class="chunk">
+      <div class="chunk-id">P2-C02</div>
+      <div class="chunk-name">State Persistence + Atomic Writes</div>
+
+      <p><strong>Spec reference:</strong> Execution Engine: State Management, ADR-004, ADR-006</p>
+      <p><strong>Requirements:</strong> EP-9</p>
+      <p><strong>Tests:</strong> TC-EP-9-01, -02</p>
+
+      <p><strong>Work:</strong></p>
+      <ul>
+        <li>Implement <code>engine/state.py</code>: ExperimentState dataclass, load/save with atomic writes
+          <ul>
+            <li><code>save_state()</code>: write to temp, rename</li>
+            <li><code>load_state()</code>: read JSON, handle missing/corrupt file</li>
+            <li>State updated after each completed item</li>
+          </ul>
+        </li>
+        <li>Integrate state into generator: update completed list after each artefact</li>
+        <li>Tests: state file records completed items, state survives simulated crash (kill between writes), corrupted state file reports error</li>
+      </ul>
+
+      <p><strong>Context to load:</strong> This guide + execution engine spec (State Management)</p>
+    </div>
+
+    <!-- P2-C03 -->
+    <h3 id="p2-c03">P2-C03: Pause/Resume/Stop</h3>
+
+    <div class="chunk">
+      <div class="chunk-id">P2-C03</div>
+      <div class="chunk-name">Pause/Resume/Stop</div>
+
+      <p><strong>Spec reference:</strong> Execution Engine: ADR-007, State Transitions</p>
+      <p><strong>Requirements:</strong> EP-8</p>
+      <p><strong>Tests:</strong> TC-EP-8-01 through -10</p>
+
+      <p><strong>Work:</strong></p>
+      <ul>
+        <li>Implement signal handling: SIGINT &rarr; pause flag (asyncio.Event), double-SIGINT &rarr; cancel tasks</li>
+        <li>Integrate pause check into generator dispatch loop (check before each new task)</li>
+        <li>Implement <code>--resume</code> logic: load state, filter completed items, prioritise failed items</li>
+        <li>Tests: pause completes in-flight calls, resume skips completed items, stop cancels, resume after crash, pause during retry, resume after budget pause, double-pause is no-op</li>
+      </ul>
+
+      <p><strong>This is the highest-risk chunk.</strong> Thorough testing is essential.</p>
+
+      <p><strong>Context to load:</strong> This guide + execution engine spec (State Management, ADR-007)</p>
+    </div>
+
+    <!-- P2-C04 -->
+    <h3 id="p2-c04">P2-C04: Cost Tracking + Budget Enforcement</h3>
+
+    <div class="chunk">
+      <div class="chunk-id">P2-C04</div>
+      <div class="chunk-name">Cost Tracking + Budget Enforcement</div>
+
+      <p><strong>Spec reference:</strong> Execution Engine: Cost Tracking</p>
+      <p><strong>Requirements:</strong> CM-1, CM-2, CM-3, CM-4</p>
+      <p><strong>Tests:</strong> TC-CM-1-01, -02, -03, TC-CM-2-01, -02, TC-CM-3-01, TC-CM-4-01</p>
+
+      <p><strong>Work:</strong></p>
+      <ul>
+        <li>Implement <code>engine/cost.py</code>: cost calculation from token counts, pricing table, accumulation</li>
+        <li>Integrate cost into state: update after each call, persist with state</li>
+        <li>Budget check: after each call (non-streaming) or per-chunk (streaming)</li>
+        <li>Budget pause: raise BudgetExceededError, report cost/remaining/estimate</li>
+        <li>Phase-end summary: total tokens, cost per provider</li>
+        <li>Tests: budget exceeded pauses, no budget means no check, cost persists across resume, streaming budget abort</li>
+      </ul>
+
+      <p><strong>Parallel with:</strong> P2-C05</p>
+      <p><strong>Context to load:</strong> This guide + execution engine spec (Cost Tracking)</p>
+    </div>
+
+    <!-- P2-C05 -->
+    <h3 id="p2-c05">P2-C05: Retry + Content Error Handling</h3>
+
+    <div class="chunk">
+      <div class="chunk-id">P2-C05</div>
+      <div class="chunk-name">Retry + Content Error Handling</div>
+
+      <p><strong>Spec reference:</strong> Execution Engine: Retry Logic</p>
+      <p><strong>Requirements:</strong> EP-10, EP-11</p>
+      <p><strong>Tests:</strong> TC-EP-10-01, -02, TC-EP-11-01, -02, -03</p>
+
+      <p><strong>Work:</strong></p>
+      <ul>
+        <li>Implement retry wrapper: exponential backoff, configurable max_retries</li>
+        <li>Content error detection: empty response, safety refusal, unparseable output</li>
+        <li>Content retry: single retry without backoff</li>
+        <li>Integration with state: failed items recorded in state</li>
+        <li>Tests: transient failure retries successfully, retries exhausted pauses, empty response retries, safety refusal on retry pauses</li>
+      </ul>
+
+      <p><strong>Parallel with:</strong> P2-C04</p>
+      <p><strong>Context to load:</strong> This guide + execution engine spec (Retry Logic)</p>
+    </div>
+
+    <!-- ════════════════════════════════════════ -->
+    <h2 id="phase-3">Phase 3: Review, Extract, Audit</h2>
+
+    <p><strong>Deliverable:</strong> Complete pipeline &mdash; generate, review, extract all work. Audit trail records everything. After this phase, the tool can run a full experiment end-to-end.</p>
+
+    <!-- P3-C01 -->
+    <h3 id="p3-c01">P3-C01: Reviewer (Shuffle + Blindness)</h3>
+
+    <div class="chunk">
+      <div class="chunk-id">P3-C01</div>
+      <div class="chunk-name">Reviewer (Shuffle + Blindness)</div>
+
+      <p><strong>Spec reference:</strong> Execution Engine: Review Phase</p>
+      <p><strong>Requirements:</strong> EP-3, EP-5, EP-6, EP-12</p>
+      <p><strong>Tests:</strong> TC-EP-3-01, TC-EP-5-01, -02, TC-EP-6-01, -02, TC-EP-12-01, -02, -03, TC-EP-8-08</p>
+
+      <p><strong>Work:</strong></p>
+      <ul>
+        <li>Implement <code>engine/reviewer.py</code>: async function that dispatches review prompts
+          <ul>
+            <li>Build shuffle mapping (random assignment of anonymised IDs), persist to state</li>
+            <li>Build reviewer prompt: rubric + artefact content only (NO group info)</li>
+            <li>System prompt handling per EP-12</li>
+            <li>Reuse generator&rsquo;s concurrency, state, cost, retry, and pause/resume logic</li>
+          </ul>
+        </li>
+        <li>Wire CLI <code>review</code> command</li>
+        <li>Tests: correct review count, shuffle mapping created, reviewer prompt contains no group identifiers, reviewer prompt contains only rubric + content, system prompt sent correctly per provider, resume preserves shuffle mapping</li>
+      </ul>
+
+      <p><strong>Context to load:</strong> This guide + execution engine spec (Review Phase)</p>
+    </div>
+
+    <!-- P3-C02 -->
+    <h3 id="p3-c02">P3-C02: Extractor (Score Parsing + CSV)</h3>
+
+    <div class="chunk">
+      <div class="chunk-id">P3-C02</div>
+      <div class="chunk-name">Extractor (Score Parsing + CSV)</div>
+
+      <p><strong>Spec reference:</strong> Execution Engine: Extract Phase</p>
+      <p><strong>Requirements:</strong> EP-4, DO-1, DO-2, DO-5</p>
+      <p><strong>Tests:</strong> TC-EP-4-01, -02, TC-DO-1-01, -02, TC-DO-2-01, -02, TC-DO-5-01</p>
+
+      <p><strong>Work:</strong></p>
+      <ul>
+        <li>Implement <code>engine/extractor.py</code>: parse review files, extract scores, write CSV
+          <ul>
+            <li>Score parsing: regex per configured field</li>
+            <li>Handle missing fields (empty cell + warning)</li>
+            <li>Handle unparseable files (all empty + warning)</li>
+          </ul>
+        </li>
+        <li>Write group mapping CSV from shuffle mapping</li>
+        <li>If multiple review configs: separate CSV per config</li>
+        <li>Wire CLI <code>extract</code> command</li>
+        <li>Tests: CSV structure correct, values numeric, missing fields handled, group mapping complete</li>
+      </ul>
+
+      <p><strong>Context to load:</strong> This guide + execution engine spec (Extract Phase) + cross-cutting spec (Score Format)</p>
+    </div>
+
+    <!-- P3-C03 -->
+    <h3 id="p3-c03">P3-C03: Audit Trail</h3>
+
+    <div class="chunk">
+      <div class="chunk-id">P3-C03</div>
+      <div class="chunk-name">Audit Trail</div>
+
+      <p><strong>Spec reference:</strong> Execution Engine: Audit Trail, ADR-009</p>
+      <p><strong>Requirements:</strong> AU-1, AU-2, AU-3, AU-4, AU-5</p>
+      <p><strong>Tests:</strong> TC-AU-1-01, -02, -03, TC-AU-2-01, -02, TC-AU-3-01, TC-AU-4-01, -02, TC-AU-5-01</p>
+
+      <p><strong>Work:</strong></p>
+      <ul>
+        <li>Implement audit logging: append JSONL events to <code>audit.jsonl</code></li>
+        <li>Integrate into generator: log generate_call events with timing, tokens, cost, prompt hash</li>
+        <li>Integrate into reviewer: log review_call events with blindness_verified flag</li>
+        <li>Log experiment_start (config hash), pause, resume, phase_complete events</li>
+        <li>Config hash: SHA-256 of the YAML file content</li>
+        <li>Tests: events recorded, append-only survives pause/resume, config hash at start and resume, blindness flag on review calls</li>
+      </ul>
+
+      <p><strong>Parallel with:</strong> P3-C04</p>
+      <p><strong>Context to load:</strong> This guide + execution engine spec (Audit Trail, ADR-009)</p>
+    </div>
+
+    <!-- P3-C04 -->
+    <h3 id="p3-c04">P3-C04: Progress Reporting</h3>
+
+    <div class="chunk">
+      <div class="chunk-id">P3-C04</div>
+      <div class="chunk-name">Progress Reporting</div>
+
+      <p><strong>Spec reference:</strong> Execution Engine: Progress Reporting</p>
+      <p><strong>Requirements:</strong> EP-14</p>
+      <p><strong>Tests:</strong> TC-EP-14-01, -02</p>
+
+      <p><strong>Work:</strong></p>
+      <ul>
+        <li>Implement progress display: after each completed item, print <code>[phase] N/M items | $X.XX spent</code></li>
+        <li>Integrate into generator and reviewer dispatch loops</li>
+        <li>Display on pause/budget/complete events</li>
+        <li>Tests: progress format correct during generate, progress format correct during review</li>
+      </ul>
+
+      <p><strong>Parallel with:</strong> P3-C03</p>
+      <p><strong>Context to load:</strong> This guide + execution engine spec (Progress Reporting)</p>
+    </div>
+
+    <!-- ════════════════════════════════════════ -->
+    <h2 id="phase-4">Phase 4: Integration + Verification</h2>
+
+    <p><strong>Deliverable:</strong> The product works end-to-end. All seams are wired. Verification confirms it.</p>
+
+    <!-- P4-C01 -->
+    <h3 id="p4-c01">P4-C01: Integration Wiring + End-to-End Verification</h3>
+
+    <div class="chunk">
+      <div class="chunk-id">P4-C01</div>
+      <div class="chunk-name">Integration Wiring + End-to-End Verification</div>
+
+      <p><strong>Spec reference:</strong> All specs</p>
+      <p><strong>Requirements:</strong> All</p>
+      <p><strong>Tests:</strong> TC-EP-1-01, -02, -03, -04 (phase independence), TC-ED-3-02 (multiple review configs), TC-ED-5-02 (mixed providers), TC-DO-4-01, -02 (self-contained directory)</p>
+
+      <p><strong>Work:</strong></p>
+      <ul>
+        <li>Verify all integration seams are closed:
+          <ul>
+            <li>CLI commands correctly invoke engine functions</li>
+            <li>State is shared across generate &rarr; review (artefact list, shuffle mapping)</li>
+            <li>Cost accumulates across phases</li>
+            <li>Audit log spans entire experiment lifecycle</li>
+          </ul>
+        </li>
+        <li>End-to-end test: define a small experiment (2 groups &times; 2 samples, 1 review config &times; 2 reviewers), run all 3 phases, verify: artefact files, review files, CSV, group mapping, audit log, state file</li>
+        <li>Verify self-contained output directory (TC-DO-4-01)</li>
+        <li>Verify <code>--resume</code> works across phases</li>
+        <li>Verify error messages for wrong phase order (review before generate)</li>
+      </ul>
+
+      <p><strong>Context to load:</strong> This guide + both specs (for reference)</p>
+    </div>
+
+    <!-- ════════════════════════════════════════ -->
+    <h2 id="parallel-work">Parallel Work Identification</h2>
+
+    <p>These chunks can run as parallel subagents (they share no mutable state):</p>
+
+    <table>
+      <thead>
+        <tr><th>Pair</th><th>Why Safe</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>P1-C03 + P1-C04</td><td>OpenAI/Google adapters and CLI scaffold are independent</td></tr>
+        <tr><td>P2-C04 + P2-C05</td><td>Cost tracking and retry logic operate on different concerns</td></tr>
+        <tr><td>P3-C03 + P3-C04</td><td>Audit trail and progress reporting are independent observers</td></tr>
+      </tbody>
+    </table>
+
+    <!-- ════════════════════════════════════════ -->
+    <h2 id="claude-chunking">Claude-Specific Chunking</h2>
+
+    <p><strong>Context loading per chunk:</strong> Each chunk lists which specs to load. The pattern is:</p>
+    <ol>
+      <li>This implementation guide (always)</li>
+      <li>Cross-cutting spec (for conventions, types, project structure)</li>
+      <li>The relevant section of the execution engine spec (for the chunk&rsquo;s domain)</li>
+    </ol>
+
+    <p><strong>Chunk size:</strong> Each chunk should be implementable within a single Claude session. If a chunk grows beyond ~500 lines of implementation code, split it. The current decomposition keeps all chunks under this threshold.</p>
+
+    <p><strong>Test co-location:</strong> Every chunk includes its tests. The tests file is created or extended in the same chunk as the implementation. Never defer tests to a later chunk.</p>
+
+    <!-- ════════════════════════════════════════ -->
+    <h2 id="phase-5">Phase 5: Streaming + Hardening</h2>
+
+    <p><strong>Deliverable:</strong> Streaming support end-to-end, shared dispatch logic extracted, all code review findings resolved. After this phase, the tool uses streaming for all API calls, displays real-time progress, writes audit logs, and has no known security or correctness issues.</p>
+
+    <p><strong>Origin:</strong> Code review round 1 (<code>code-review/code-review-001.md</code>) identified 38 findings across 4 expert panels.</p>
+
+    <!-- P5-C01 -->
+    <h3 id="p5-c01">P5-C01: Streaming + Dispatch Refactor</h3>
+
+    <div class="chunk-detail">
+      <p><strong>Spec:</strong> Execution Engine (streaming), Cross-cutting (provider adapter details)<br>
+      <strong>Code review findings:</strong> C4, C6, I8, I10, I12, M1, M6, M7, M10<br>
+      <strong>Requirements:</strong> EP-2, EP-7, EP-13, CM-1</p>
+
+      <p><strong>Work:</strong></p>
+      <ul>
+        <li><strong>Extract shared dispatcher</strong> (S3, C4, I10): Create <code>engine/dispatcher.py</code> with generic <code>dispatch_items()</code> coroutine. Eliminates duplicated dispatch loop, semaphore construction, and content-retry logic from generator and reviewer.</li>
+        <li><strong>Wire streaming</strong>: Dispatcher calls <code>provider.generate_stream()</code> by default, accumulating chunks. Non-streaming fallback retained.</li>
+        <li><strong>Fix Anthropic streaming</strong> (C6): Use <code>async with self._client.messages.stream(...)</code> per SDK docs.</li>
+        <li><strong>Fix all provider streaming</strong>: Verify <code>generate_stream()</code> for OpenAI and Google.</li>
+        <li><strong>Streaming budget enforcement</strong> (TC-CM-1-03): Accumulate token count per chunk, check cost, abort if exceeded.</li>
+        <li><strong>Guard empty content blocks</strong> (I8): Anthropic and OpenAI providers.</li>
+        <li><strong>Type annotations</strong> (M1, M6, M7, M10): Retry fn parameter, Protocol runtime_checkable, import ordering, Google model type.</li>
+        <li><strong>Reviewer pause/stop tests</strong> (I12): With shared dispatcher, one test suite covers both phases.</li>
+      </ul>
+    </div>
+
+    <!-- P5-C02 -->
+    <h3 id="p5-c02">P5-C02: Integration Wiring + Hardening</h3>
+
+    <div class="chunk-detail">
+      <p><strong>Code review findings:</strong> C1&ndash;C3, C5, C7, I1&ndash;I7, I9, I11, I13&ndash;I15, M2&ndash;M5, M8&ndash;M9, S1&ndash;S2, S4&ndash;S6<br>
+      <strong>Requirements:</strong> AU-1&ndash;AU-5, EP-14, CM-1</p>
+
+      <p><strong>Work &mdash; Security (critical):</strong></p>
+      <ul>
+        <li>Path traversal: sanitise experiment name (C1), validate artefact paths (C2)</li>
+        <li>Budget race: merge <code>record()</code> + <code>check_budget()</code> into atomic <code>record_and_check()</code> (C3)</li>
+        <li>Budget bypass: validate restored cost values (I7)</li>
+      </ul>
+
+      <p><strong>Work &mdash; Integration wiring:</strong></p>
+      <ul>
+        <li>Wire audit logger into dispatcher (I1)</li>
+        <li>Wire progress reporter into dispatcher (I2)</li>
+        <li>Extract provider factory to <code>providers/factory.py</code> (C5)</li>
+        <li>Guard asyncio.Event loop binding (C7)</li>
+      </ul>
+
+      <p><strong>Work &mdash; Correctness:</strong></p>
+      <ul>
+        <li>Phase status enum (I4), atomic file writes (I3), StateError for phase guards (I15)</li>
+        <li>Platform encoding (I9), Windows rename compat (M4), reviewer number validation (I11)</li>
+        <li>Resume directory pointer file (I6)</li>
+      </ul>
+
+      <p><strong>Work &mdash; Polish:</strong></p>
+      <ul>
+        <li>Pricing to YAML (I5), frozen dataclasses (S1), open() consistency (M5), results/ dir timing (M8)</li>
+        <li>Type annotations (M2, M3), audit buffering (S2), fd leak guard (S4)</li>
+      </ul>
+
+      <p><strong>Work &mdash; Test gaps:</strong></p>
+      <ul>
+        <li>Extract precondition tests (I13), atomic write crash test (I14)</li>
+        <li>Refusal marker coverage (M9), price constants (S5), token count assertion (S6)</li>
+      </ul>
+    </div>
+
+    <!-- P5-C03 -->
+    <h3 id="p5-c03">P5-C03: Wire Remaining Gaps + State Validation</h3>
+    <div class="component-detail">
+      <p><strong>Origin:</strong> Code review round 2 (<code>code-review/code-review-002.md</code>) &mdash; 2 critical + 9 important findings</p>
+      <p><strong>Work &mdash; Critical:</strong> Replace separate <code>record()</code> + <code>check_budget()</code> with <code>record_and_check()</code> in dispatcher. Reorder cost recording relative to <code>on_complete</code>.</p>
+      <p><strong>Work &mdash; Important:</strong> Wire <code>max_retries</code> to <code>with_retry</code>. Type <code>PhaseState.status</code> as <code>PhaseStatus</code> with enum validation. Change Protocol <code>generate_stream</code> from <code>async def</code> to <code>def</code>. Rename <code>_validate_path</code> to <code>validate_path</code> with <code>is_relative_to</code> containment. Validate per-provider token/cost data. Wrap <code>concurrency</code> in <code>MappingProxyType</code>. Add <code>BudgetExceededError</code> to dispatcher except clause. Add 3 reviewer I12 tests. Add <code>encoding="utf-8"</code> to config.py. Remove semaphore from <code>ProcessFn</code> signature.</p>
+    </div>
+
+    <!-- P5-C04 -->
+    <h3 id="p5-c04">P5-C04: Round 3 Important Fixes</h3>
+    <div class="component-detail">
+      <p><strong>Origin:</strong> Code review round 3 (<code>code-review/code-review-003.md</code>) &mdash; 8 important findings (0 critical), including 3 blind-review catches</p>
+      <p><strong>Work:</strong> Move <code>record_and_check</code> before <code>on_complete</code> (stale cost fix). Revert Protocol to <code>async def generate_stream</code>. Set <code>info.stopped = True</code> on CancelledError. Apply <code>sanitise_name()</code> to <code>rc.name</code> and anchor <code>validate_path</code> to safe root. Reject pointer content with path separators. Add config numeric validation (budget_limit, max_retries, concurrency bounds). Set Anthropic <code>retryable</code> based on HTTP status code. Validate state <code>completed</code>/<code>failed</code> element types.</p>
+    </div>
+
+    <!-- ════════════════════════════════════════ -->
+    <h2 id="changelog">Changelog</h2>
+    <table>
+      <thead><tr><th>Date</th><th>Change</th><th>Chunks</th></tr></thead>
+      <tbody>
+        <tr><td>2026-04-03</td><td>Added Phase 5 (P5-C01, P5-C02) to address code review round 1 findings (38 issues) and add streaming support. Updated dependency matrix, diagram, and critical path.</td><td>P5-C01, P5-C02</td></tr>
+        <tr><td>2026-04-03</td><td>Added P5-C03 (code review round 2: 2 critical + 9 important fixes) and P5-C04 (code review round 3: 8 important fixes including 3 blind-review catches). Updated dependency matrix, diagram, and critical path.</td><td>P5-C03, P5-C04</td></tr>
+      </tbody>
+    </table>
+
+  </main>
+
+  <script>
+    document.addEventListener('DOMContentLoaded', function () {
+      const toc = document.getElementById('toc');
+      const headings = document.querySelectorAll('main h2[id], main h3[id]');
+      headings.forEach(function (h) {
+        const a = document.createElement('a');
+        a.href = '#' + h.id;
+        a.textContent = h.textContent;
+        if (h.tagName === 'H3') a.classList.add('toc-h3');
+        toc.appendChild(a);
+      });
+
+      const tocLinks = toc.querySelectorAll('a');
+      const observer = new IntersectionObserver(function (entries) {
+        entries.forEach(function (entry) {
+          if (entry.isIntersecting) {
+            tocLinks.forEach(function (l) { l.classList.remove('active'); });
+            const active = toc.querySelector('a[href="#' + entry.target.id + '"]');
+            if (active) active.classList.add('active');
+          }
+        });
+      }, { rootMargin: '0px 0px -70% 0px' });
+      headings.forEach(function (h) { observer.observe(h); });
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Assay — Code Review Round 6</title>
+  <style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html { font-size: 16px; -webkit-font-smoothing: antialiased; }
+body { font-family: "ET Book", Palatino, "Palatino Linotype", "Book Antiqua", Georgia, serif; color: #111; background: #fffff8; line-height: 1.6; padding: 2rem 1rem 6rem; max-width: 1480px; margin: 0 auto; }
+h1 { font-size: 2.4rem; font-weight: 400; letter-spacing: -0.02em; margin-bottom: 0.4rem; }
+h2 { font-size: 1.5rem; font-weight: 400; font-style: italic; margin-top: 3rem; margin-bottom: 1rem; border-bottom: 1px solid #ccc; padding-bottom: 0.3rem; }
+h3 { font-size: 1.15rem; font-weight: 600; margin-top: 2rem; margin-bottom: 0.6rem; color: #333; }
+p, li { font-size: 1rem; line-height: 1.7; margin-bottom: 0.8rem; max-width: 640px; }
+ul, ol { padding-left: 1.4rem; margin-bottom: 1.2rem; }
+li { margin-bottom: 0.4rem; }
+code { font-family: "Source Code Pro", Menlo, Consolas, monospace; font-size: 0.88em; background: #f4f4ee; padding: 0.1rem 0.3rem; }
+.subtitle { font-size: 1.1rem; font-style: italic; color: #555; margin-bottom: 2.5rem; max-width: 640px; }
+.date { font-size: 0.9rem; color: #888; margin-bottom: 0.2rem; }
+nav.toc { position: fixed; top: 2rem; left: 2rem; width: 220px; max-height: calc(100vh - 4rem); overflow-y: auto; background: #fffff8; border-right: 2px solid #ddd; padding: 1rem 1rem 1rem 0; font-size: 0.82rem; line-height: 1.6; z-index: 100; }
+nav.toc .toc-title { font-weight: 600; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.08em; color: #999; margin-bottom: 0.6rem; }
+nav.toc a { color: #555; text-decoration: none; display: block; padding: 0.15rem 0; transition: color 0.15s; }
+nav.toc a:hover { color: #111; }
+nav.toc a.active { color: #111; font-weight: 600; }
+main { margin-left: 260px; }
+table { border-collapse: collapse; margin: 1.5rem 0 2rem; font-size: 0.92rem; line-height: 1.5; width: auto; min-width: 480px; }
+thead th { text-align: left; font-weight: 600; padding: 0.5rem 1rem 0.5rem 0; border-bottom: 2px solid #333; }
+tbody td { padding: 0.45rem 1rem 0.45rem 0; border-bottom: 1px solid #e8e8e8; vertical-align: top; }
+tbody tr:last-child td { border-bottom: 2px solid #333; }
+tbody tr:nth-child(even) { background: #f9f9f4; }
+.issue { border-left: 3px solid; padding: 0.8rem 1rem; margin: 0.8rem 0; max-width: 640px; }
+.issue.important { border-left-color: #e67e22; background: #fef8f0; }
+.issue.minor { border-left-color: #7f8c8d; background: #f7f7f4; }
+.issue.suggestion { border-left-color: #3498db; background: #f0f6ff; }
+.issue-title { font-weight: 600; color: #333; margin-bottom: 0.3rem; }
+.issue-detail { font-size: 0.92rem; color: #555; margin-bottom: 0.3rem; }
+.issue-location { font-size: 0.78rem; color: #999; font-style: italic; }
+.badge { display: inline-block; font-size: 0.72rem; font-weight: 600; padding: 0.1rem 0.45rem; border-radius: 2px; vertical-align: middle; margin-left: 0.3rem; }
+.badge.blind { background: #3498db; color: #fff; }
+.badge.confirmed { background: #27ae60; color: #fff; }
+.badge.recurring { background: #e67e22; color: #fff; }
+.badge.regression { background: #c0392b; color: #fff; }
+@media (max-width: 1200px) { nav.toc { position: static; width: 100%; max-height: none; border-right: none; border-bottom: 1px solid #ddd; padding: 1rem 0; margin-bottom: 2rem; } main { margin-left: 0; } }
+  </style>
+</head>
+<body>
+  <nav class="toc" id="toc"><div class="toc-title">Contents</div></nav>
+  <main>
+    <p class="date">April 2026 — Round 6 (Dual Review)</p>
+    <h1>Code Review</h1>
+    <p class="subtitle">29 files, +849/-303. All R5 Important fixes verified. 5 new Importants — 2 regressions from R5 fix work, 3 remaining gaps.</p>
+
+    <h2 id="summary">Summary</h2>
+    <table>
+      <thead><tr><th>Panel</th><th>C</th><th>I</th><th>M</th><th>S</th><th>Total</th></tr></thead>
+      <tbody>
+        <tr><td>Architecture</td><td>0</td><td>1</td><td>3</td><td>1</td><td>5</td></tr>
+        <tr><td>Python/Async</td><td>0</td><td>1</td><td>3</td><td>0</td><td>4</td></tr>
+        <tr><td>Testing</td><td>0</td><td>1</td><td>4</td><td>0</td><td>5</td></tr>
+        <tr><td>Security</td><td>0</td><td>2</td><td>2</td><td>1</td><td>5</td></tr>
+        <tr style="font-weight:600"><td>Total</td><td>0</td><td>5</td><td>12</td><td>2</td><td>19</td></tr>
+      </tbody>
+    </table>
+
+    <h2 id="important">Important Findings</h2>
+
+    <div class="issue important">
+      <div class="issue-title">I-1: int(max_backoff) truncation eliminates backoff when &lt; 1.0 <span class="badge regression">regression</span> <span class="badge confirmed">confirmed x4</span></div>
+      <div class="issue-detail"><strong>Nygard / McConnell</strong> — <code>int(0.5)</code> → 0, all retries fire immediately.</div>
+      <div class="issue-location">engine/retry.py:51</div>
+      <div class="issue-detail"><strong>Fix:</strong> <code>delay = min(float(2**attempt), max_backoff)</code>, then <code>for _ in range(int(delay))</code>.</div>
+    </div>
+
+    <div class="issue important">
+      <div class="issue-title">I-2: info.completed incremented before on_complete <span class="badge regression">regression</span></div>
+      <div class="issue-detail"><strong>Nygard</strong> — If on_complete raises, both completed and failed are incremented.</div>
+      <div class="issue-location">engine/dispatcher.py:127</div>
+      <div class="issue-detail"><strong>Fix:</strong> Move <code>info.completed += 1</code> inside try, after on_complete succeeds.</div>
+    </div>
+
+    <div class="issue important">
+      <div class="issue-title">I-3: Reviewer artefact read without validate_path</div>
+      <div class="issue-detail"><strong>OWASP</strong> — Poisoned state.json could read files outside artefacts directory.</div>
+      <div class="issue-location">engine/reviewer.py:88</div>
+      <div class="issue-detail"><strong>Fix:</strong> Add <code>validate_path(artefact_path, artefacts_dir)</code> before read_text.</div>
+    </div>
+
+    <div class="issue important">
+      <div class="issue-title">I-4: generate_stream error propagation untested</div>
+      <div class="issue-detail"><strong>Metz</strong> — Auth/rate-limit errors during streaming not tested on any provider.</div>
+      <div class="issue-location">tests/test_providers.py</div>
+      <div class="issue-detail"><strong>Fix:</strong> Add error-path streaming tests for Anthropic and Google.</div>
+    </div>
+
+    <div class="issue important">
+      <div class="issue-title">I-5: _budget_check duplicates pricing formula from cost.py</div>
+      <div class="issue-detail"><strong>Fowler</strong> — Inline pricing arithmetic in generator.py duplicates calculate_cost logic.</div>
+      <div class="issue-location">engine/generator.py:147-154</div>
+      <div class="issue-detail"><strong>Fix:</strong> Add <code>provisional_cost()</code> function to cost.py.</div>
+    </div>
+
+    <h2 id="minor">Minor Findings (12)</h2>
+    <div class="issue minor"><div class="issue-title">M-1: config.streaming ignored in review phase</div><div class="issue-location">reviewer.py</div></div>
+    <div class="issue minor"><div class="issue-title">M-2: Audit dead methods <span class="badge recurring">R2-R6</span></div><div class="issue-location">audit.py:55-118</div></div>
+    <div class="issue minor"><div class="issue-title">M-3: VALID_PROVIDERS import coupling <span class="badge recurring">R2-R6</span></div><div class="issue-location">config.py:15</div></div>
+    <div class="issue minor"><div class="issue-title">M-4: Backoff test asserts implementation detail <span class="badge recurring">R5-R6</span></div><div class="issue-location">test_retry.py:107</div></div>
+    <div class="issue minor"><div class="issue-title">M-5: kwargs: dict unparameterised <span class="badge confirmed">confirmed</span></div><div class="issue-location">providers/anthropic.py:19</div></div>
+    <div class="issue minor"><div class="issue-title">M-6: Multi-provider test doesn't verify routing <span class="badge confirmed">confirmed</span></div><div class="issue-location">test_dispatcher.py:295</div></div>
+    <div class="issue minor"><div class="issue-title">M-7: Streaming chunk count >= 2 not exact</div><div class="issue-location">test_providers.py:424</div></div>
+    <div class="issue minor"><div class="issue-title">M-8: Google timeout int() — use round() <span class="badge confirmed">confirmed</span></div><div class="issue-location">providers/google.py:16</div></div>
+    <div class="issue minor"><div class="issue-title">M-9: AuditLogger not in context manager <span class="badge recurring">R2-R6</span></div><div class="issue-location">generator.py:127</div></div>
+    <div class="issue minor"><div class="issue-title">M-10: Experiment dir glob sorted lexicographically <span class="badge blind">blind</span></div><div class="issue-location">cli.py:36</div></div>
+    <div class="issue minor"><div class="issue-title">M-11: from_dict validation coverage thin <span class="badge blind">blind</span></div><div class="issue-location">test_state.py</div></div>
+    <div class="issue minor"><div class="issue-title">M-12: Pause test fires immediately <span class="badge recurring">R5-R6</span></div><div class="issue-location">test_retry.py:136</div></div>
+
+    <h2 id="suggestions">Suggestions (2)</h2>
+    <div class="issue suggestion"><div class="issue-title">S-1: ExperimentConfig conflates identity with tuning</div><div class="issue-location">models.py</div></div>
+    <div class="issue suggestion"><div class="issue-title">S-2: ProcessFn should be a Protocol, not Callable alias</div><div class="issue-location">dispatcher.py:34</div></div>
+  </main>
+  <script>
+(function(){const t=document.getElementById('toc'),h=document.querySelectorAll('h2[id],h3[id]'),l=[];h.forEach(function(e){const a=document.createElement('a');a.href='#'+e.id;a.textContent=e.textContent;if(e.tagName==='H3')a.classList.add('toc-h3');t.appendChild(a);l.push({el:a,target:e})});function s(){let c=l[0];for(let i=0;i<l.length;i++){if(l[i].target.getBoundingClientRect().top<=80)c=l[i]}l.forEach(function(x){x.el.classList.remove('active')});if(c){c.el.classList.add('active');const e=c.el.offsetTop-t.offsetTop;if(e<t.scrollTop||e+c.el.offsetHeight>t.scrollTop+t.clientHeight)t.scrollTop=e-t.clientHeight/2}}window.addEventListener('scroll',s,{passive:true});s()})();
+  </script>
+</body>
+</html>
