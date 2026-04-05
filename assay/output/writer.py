@@ -55,10 +55,10 @@ def atomic_write_text(path: Path, content: str) -> None:
         raise
 
 
-def write_artefact(artefacts_dir: Path, artefact_id: str, content: str) -> Path:
+def write_artefact(artefacts_dir: Path, artefact_id: str, content: str, extension: str = ".txt") -> Path:
     """Write an artefact file and return its path."""
     safe_id = sanitise_name(artefact_id)
-    path = artefacts_dir / f"{safe_id}.txt"
+    path = artefacts_dir / f"{safe_id}{extension}"
     validate_path(path, artefacts_dir)
     atomic_write_text(path, content)
     return path

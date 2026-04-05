@@ -138,8 +138,9 @@ def run_extract(
         else:
             csv_path = results_dir / "scores.csv"
 
+        effective_score_format = rc.score_format or config.score_format
         row_count = _write_scores_csv(
-            csv_path, reviews_dir, rc.name, config.score_format, shuffle_mapping
+            csv_path, reviews_dir, rc.name, effective_score_format, shuffle_mapping
         )
         scores_files.append(csv_path)
         logger.info("Wrote %d rows to %s", row_count, csv_path)

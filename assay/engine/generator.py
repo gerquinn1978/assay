@@ -156,6 +156,7 @@ async def run_generate(
         provider: LLMProvider,
     ) -> GenerateResult:
         item = work_lookup[item_id]
+        click.echo(f"  Sending {item_id} to {item.provider_name}/{item.model}...", err=True)
         if config.streaming:
             stream = provider.generate_stream(
                 model=item.model,
@@ -192,7 +193,7 @@ async def run_generate(
 
     async def on_complete(item_id: str, result: GenerateResult) -> None:
         nonlocal artefacts_created
-        write_artefact(artefacts_dir, item_id, result.content)
+        write_artefact(artefacts_dir, item_id, result.content, extension=config.artefact_extension)
         artefacts_created += 1
         state.generate.completed.append(item_id)
         state.generate.failed.pop(item_id, None)

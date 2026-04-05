@@ -154,3 +154,32 @@ def extract(config: str) -> None:
         raise SystemExit(1)
 
     click.echo(f"Extract complete. {len(result.scores_files)} CSV(s) in {exp_dir / 'results'}")
+
+
+@cli.command()
+@click.option(
+    "--config", required=True, type=click.Path(exists=True), help="Path to YAML config file."
+)
+def strip(config: str) -> None:
+    """Strip comments from artefact files to prevent group identity leakage."""
+    config_path = Path(config)
+    try:
+        cfg = load_config(config_path)
+    except ConfigError as e:
+        click.echo(str(e), err=True)
+        raise SystemExit(1)
+
+    exp_dir = _find_experiment_dir(config_path)
+    if exp_dir is None:
+        click.echo("No experiment directory found. Run 'generate' first.", err=True)
+        raise SystemExit(1)
+
+    from assay.engine.sanitiser import sanitise_artefacts
+
+    artefacts_dir = exp_dir / "artefacts"
+    modified = sanitise_artefacts(artefacts_dir, extension=cfg.artefact_extension)
+    click.echo(f"Stripped comments from {len(modified)} artefacts in {artefacts_dir}")
+    if modified:
+        click.echo("Modified artefacts:")
+        for artefact_id in modified:
+            click.echo(f"  {artefact_id}")

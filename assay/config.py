@@ -54,6 +54,14 @@ def _parse_config(raw: dict) -> ExperimentConfig:
                 system_prompt=rc.get("system_prompt"),
                 provider=rc.get("provider"),
                 model=rc.get("model"),
+                include_artefacts=tuple(rc["include_artefacts"]) if rc.get("include_artefacts") else None,
+                score_format=ScoreFormat(
+                    fields=tuple(
+                        ScoreField(name=f["name"], field_type=f.get("field_type", "float"))
+                        for f in rc["score_format"]["fields"]
+                    ),
+                    header=rc["score_format"].get("header", "SCORES:"),
+                ) if rc.get("score_format") else None,
             )
             for rc in raw.get("review_configs", [])
         ]
@@ -80,6 +88,7 @@ def _parse_config(raw: dict) -> ExperimentConfig:
             max_retries=raw.get("max_retries", 3),
             timeout=raw.get("timeout", 120.0),
             max_backoff=raw.get("max_backoff", 60.0),
+            artefact_extension=raw.get("artefact_extension", ".txt"),
             streaming=bool(raw.get("streaming", False)),
             producer_groups=tuple(producer_groups),
             review_configs=tuple(review_configs),

@@ -83,8 +83,13 @@ def _build_review_items(
         provider_name = rc.provider or config.default_provider
         model = rc.model or config.default_model
 
-        for original_id, anon_id in sorted(shuffle_mapping.items(), key=lambda x: x[1]):
-            artefact_path = artefacts_dir / f"{original_id}.txt"
+        filtered_mapping = shuffle_mapping
+        if rc.include_artefacts:
+            include_set = set(rc.include_artefacts)
+            filtered_mapping = {k: v for k, v in shuffle_mapping.items() if k in include_set}
+
+        for original_id, anon_id in sorted(filtered_mapping.items(), key=lambda x: x[1]):
+            artefact_path = artefacts_dir / f"{original_id}{config.artefact_extension}"
             validate_path(artefact_path, artefacts_dir)
             artefact_content = artefact_path.read_text(encoding="utf-8")
 
@@ -159,6 +164,7 @@ async def run_review(
         provider: LLMProvider,
     ) -> GenerateResult:
         item = work_lookup[item_id]
+        click.echo(f"  Sending review {item.anonymised_id}-r{item.reviewer_num} to {item.provider_name}/{item.model}...", err=True)
         return await provider.generate(
             model=item.model,
             system_prompt=item.system_prompt,
