@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Assay — Operations Guide</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html { font-size: 16px; -webkit-font-smoothing: antialiased; }
+    body { font-family: "ET Book", Palatino, "Palatino Linotype", "Book Antiqua", Georgia, serif; color: #111; background: #fffff8; line-height: 1.6; padding: 2rem 1rem 6rem; max-width: 1480px; margin: 0 auto; }
+    h1 { font-size: 2.4rem; font-weight: 400; letter-spacing: -0.02em; margin-bottom: 0.4rem; }
+    h2 { font-size: 1.5rem; font-weight: 400; font-style: italic; margin-top: 3rem; margin-bottom: 1rem; border-bottom: 1px solid #ccc; padding-bottom: 0.3rem; }
+    h3 { font-size: 1.15rem; font-weight: 600; margin-top: 2rem; margin-bottom: 0.6rem; color: #333; }
+    p, li { font-size: 1rem; line-height: 1.7; margin-bottom: 0.8rem; max-width: 640px; }
+    ul, ol { padding-left: 1.4rem; margin-bottom: 1.2rem; }
+    li { margin-bottom: 0.4rem; }
+    .subtitle { font-size: 1.1rem; font-style: italic; color: #555; margin-bottom: 2.5rem; max-width: 640px; }
+    .date { font-size: 0.9rem; color: #888; margin-bottom: 0.2rem; }
+    code { font-family: "Menlo", "Consolas", monospace; font-size: 0.88rem; background: #f0f0e8; padding: 0.1rem 0.35rem; border-radius: 2px; }
+    pre { font-family: "Menlo", "Consolas", monospace; font-size: 0.82rem; background: #f0f0e8; padding: 1rem 1.2rem; border-radius: 2px; overflow-x: auto; margin: 1rem 0 1.5rem; max-width: 740px; line-height: 1.5; white-space: pre; }
+    nav.toc { position: fixed; top: 2rem; left: 2rem; width: 220px; max-height: calc(100vh - 4rem); overflow-y: auto; background: #fffff8; border-right: 2px solid #ddd; padding: 1rem 1rem 1rem 0; font-size: 0.82rem; line-height: 1.6; z-index: 100; }
+    nav.toc .toc-title { font-weight: 600; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.08em; color: #999; margin-bottom: 0.6rem; }
+    nav.toc a { color: #555; text-decoration: none; display: block; padding: 0.15rem 0; }
+    nav.toc a:hover { color: #111; }
+    nav.toc a.active { color: #111; font-weight: 600; }
+    nav.toc .toc-h3 { padding-left: 0.8rem; font-size: 0.78rem; color: #888; }
+    main { margin-left: 260px; }
+    table { border-collapse: collapse; margin: 1.5rem 0 2rem; font-size: 0.92rem; line-height: 1.5; width: auto; min-width: 480px; }
+    thead th { text-align: left; font-weight: 600; padding: 0.5rem 1rem 0.5rem 0; border-bottom: 2px solid #333; }
+    tbody td { padding: 0.45rem 1rem 0.45rem 0; border-bottom: 1px solid #e8e8e8; vertical-align: top; }
+    tbody tr:last-child td { border-bottom: 2px solid #333; }
+    tbody tr:nth-child(even) { background: #f9f9f4; }
+    caption { font-style: italic; font-size: 0.88rem; color: #666; text-align: left; margin-bottom: 0.4rem; }
+    .sidenote { float: right; clear: right; width: 220px; margin-right: -260px; font-size: 0.82rem; line-height: 1.5; color: #666; padding-left: 1rem; border-left: 2px solid #e0e0e0; }
+    .tip { background: #f0faf0; border-left: 3px solid #27ae60; padding: 0.8rem 1rem; margin: 1rem 0 1.2rem; max-width: 640px; }
+    .warning { background: #fef8f0; border-left: 3px solid #e67e22; padding: 0.8rem 1rem; margin: 1rem 0 1.2rem; max-width: 640px; }
+    .tip-title, .warning-title { font-weight: 600; color: #333; margin-bottom: 0.3rem; font-size: 0.92rem; }
+    @media (max-width: 1200px) { nav.toc { position: static; width: 100%; max-height: none; border-right: none; border-bottom: 1px solid #ddd; padding: 1rem 0; margin-bottom: 2rem; } main { margin-left: 0; } .sidenote { float: none; width: 100%; margin: 0.8rem 0; padding: 0.6rem 0 0.6rem 1rem; } }
+  </style>
+</head>
+<body>
+  <nav class="toc" id="toc"><div class="toc-title">Contents</div></nav>
+  <main>
+    <p class="date">April 2026</p>
+    <h1>Assay — Operations Guide</h1>
+    <p class="subtitle">How to design, run, and analyse controlled LLM experiments. Covers prompt design, config patterns, troubleshooting, and output interpretation.</p>
+
+    <h2 id="workflow">Experiment Workflow</h2>
+
+    <p>Every experiment follows three phases, each run as a separate command. This separation lets you inspect intermediate results, adjust config, and resume after interruptions.</p>
+
+    <ol>
+      <li><strong>Generate</strong> &mdash; send prompts to LLMs, store artefacts</li>
+      <li><strong>Review</strong> &mdash; send artefacts to independent reviewers (no group info visible), store reviews</li>
+      <li><strong>Extract</strong> &mdash; parse scores from reviews into CSV</li>
+    </ol>
+
+<pre>assay generate --config experiment.yaml
+# inspect artefacts, then:
+assay review --config experiment.yaml
+# inspect reviews, then:
+assay extract --config experiment.yaml</pre>
+
+    <p>Each phase reads the experiment state file from the previous phase. You cannot run <code>review</code> before <code>generate</code>, or <code>extract</code> before <code>review</code>.</p>
+
+    <h2 id="project-layout">Project Layout</h2>
+
+    <p>Keep your experiment config in its own directory. Assay creates experiment output under an <code>experiments/</code> subdirectory next to the config file.</p>
+
+<pre>my-experiment/
+  experiment.yaml                        # Your config
+  grounding-experiment-20260403-141500/   # Created by assay
+    config.yaml                          # Snapshot of config at run time
+    state.json                           # Experiment state (for resume)
+    audit.jsonl                          # Every API call, error, pause
+    artefacts/                           # Producer outputs
+    reviews/                             # Reviewer outputs (per config)
+    results/                             # CSV scores + group mapping</pre>
+
+    <div class="tip">
+      <div class="tip-title">One directory per experiment</div>
+      <p>Each run of <code>assay generate</code> creates a new timestamped directory. If you resume, it reuses the existing directory. Keep separate experiment configs in separate directories to avoid confusion about which output belongs to which experiment.</p>
+    </div>
+
+    <h2 id="prompt-design">Designing Prompts</h2>
+
+    <h3 id="producer-prompts">Producer prompts</h3>
+
+    <p>Producer prompts define what the LLM generates. Each producer group gets its own prompt &mdash; this is how you create experimental conditions.</p>
+
+<pre>producer_groups:
+  - name: control
+    user_prompt: "Write a data visualisation dashboard in HTML and CSS."
+    sample_size: 10
+
+  - name: tufte-grounded
+    user_prompt: |
+      You are an expert in Edward Tufte's principles of data visualisation.
+      Apply the data-ink ratio: every pixel should convey information.
+      Remove chartjunk: no decorative borders, gradients, or shadows.
+
+      Write a data visualisation dashboard in HTML and CSS.
+    sample_size: 10</pre>
+
+    <p>The key design constraint: the difference between groups should be <em>only</em> the variable you are testing. If you are testing expert grounding, keep the core task identical and vary only the grounding instructions.</p>
+
+    <h3 id="system-vs-user">System vs user prompts</h3>
+
+    <p>Both producer groups and review configs support <code>system_prompt</code> and <code>user_prompt</code>. Use system prompts for persistent instructions (persona, constraints) and user prompts for the task itself.</p>
+
+<pre>producer_groups:
+  - name: grounded
+    system_prompt: |
+      You are an expert in Tufte's data-ink ratio and Few's dashboard design.
+      Apply these principles in everything you produce.
+    user_prompt: "Write a data visualisation dashboard in HTML and CSS."
+    sample_size: 10</pre>
+
+    <p>All three providers send system prompts natively &mdash; Anthropic and OpenAI as the system role, Google Gemini as <code>system_instruction</code>. The behaviour is automatic &mdash; you write the same config regardless of provider.</p>
+
+    <h3 id="reviewer-prompts">Reviewer prompts</h3>
+
+    <p>Reviewer prompts define the scoring rubric. The reviewer sees <em>only</em> the rubric and the artefact content &mdash; no group name, no producer prompt, no metadata. This enforces blindness.</p>
+
+<pre>review_configs:
+  - name: quality
+    user_prompt: |
+      You are reviewing a data visualisation dashboard.
+      Score each dimension from 1 to 10, where 10 is excellent.
+
+      Evaluate:
+      - data_ink_ratio: Does every visual element convey information?
+      - clarity: Is the dashboard easy to read and interpret?
+      - aesthetics: Is the design visually appealing without being decorative?
+      - overall: Your overall quality assessment.
+
+      Output your scores in this exact format:
+      SCORES:
+      data_ink_ratio: &lt;score&gt;
+      clarity: &lt;score&gt;
+      aesthetics: &lt;score&gt;
+      overall: &lt;score&gt;
+    reviewers_per_artefact: 3</pre>
+
+    <div class="warning">
+      <div class="warning-title">Score format must match config</div>
+      <p>The <code>score_format.fields</code> in your config must list the exact same field names that your reviewer prompt asks for. If the prompt says <code>data_ink_ratio:</code> but the config says <code>data-ink-ratio</code>, extraction will produce empty values.</p>
+    </div>
+
+    <h3 id="score-format">Configuring score extraction</h3>
+
+    <p>Tell Assay how to find scores in review responses:</p>
+
+<pre>score_format:
+  header: "SCORES:"           # The marker line (default: "SCORES:")
+  fields:
+    - name: data_ink_ratio     # Must match the reviewer prompt exactly
+    - name: clarity
+    - name: aesthetics
+    - name: overall</pre>
+
+    <p>Assay searches the entire response for lines matching <code>{field_name}: {number}</code>. It handles integers and floats. If a field is missing from a response, that cell in the CSV is left empty and a warning is logged. Including a <code>SCORES:</code> header in your reviewer prompt helps the LLM format output consistently, even though the parser does not rely on it.</p>
+
+    <h2 id="cross-provider">Cross-Provider Experiments</h2>
+
+    <p>Test the same prompt across different providers by overriding the provider at the group level:</p>
+
+<pre>default_provider: anthropic
+default_model: claude-sonnet-4-6
+
+producer_groups:
+  - name: claude-output
+    user_prompt: "Write a dashboard in HTML."
+    sample_size: 10
+    # Uses default: anthropic / claude-sonnet-4-6
+
+  - name: gpt-output
+    user_prompt: "Write a dashboard in HTML."
+    sample_size: 10
+    provider: openai
+    model: gpt-4o
+
+  - name: gemini-output
+    user_prompt: "Write a dashboard in HTML."
+    sample_size: 10
+    provider: google
+    model: gemini-2.5-pro</pre>
+
+    <p>Set concurrency limits per provider to avoid rate limiting:</p>
+
+<pre>concurrency:
+  anthropic: 5
+  openai: 3
+  google: 3</pre>
+
+    <p>If you omit a provider from the concurrency map, it defaults to 10 concurrent calls.</p>
+
+    <h2 id="cost-control">Cost Control</h2>
+
+    <h3 id="estimating-cost">Estimating cost before running</h3>
+
+    <p>Assay tracks cost using built-in pricing data. Current rates:</p>
+
+    <table>
+      <caption>Table 1 &mdash; Token pricing per 1M tokens (USD)</caption>
+      <thead><tr><th>Provider</th><th>Model</th><th>Input</th><th>Output</th></tr></thead>
+      <tbody>
+        <tr><td>Anthropic</td><td>claude-sonnet-4-6</td><td>$3.00</td><td>$15.00</td></tr>
+        <tr><td>Anthropic</td><td>claude-opus-4-6</td><td>$5.00</td><td>$25.00</td></tr>
+        <tr><td>OpenAI</td><td>gpt-4o</td><td>$2.50</td><td>$10.00</td></tr>
+        <tr><td>Google</td><td>gemini-2.5-pro</td><td>$1.25</td><td>$10.00</td></tr>
+      </tbody>
+    </table>
+
+    <p>These rates are built into <code>assay/data/pricing.yaml</code>. Provider pricing changes &mdash; update this file if rates are outdated.</p>
+
+    <p>To estimate: count total API calls (artefacts + reviews), estimate tokens per call, multiply by rate. For a 10-artefact experiment with 3 reviewers, you make 10 generate calls + 30 review calls = 40 total calls.</p>
+
+    <h3 id="budget-limits">Setting budget limits</h3>
+
+<pre>budget_limit: 5.00  # USD</pre>
+
+    <p>When cumulative cost hits the limit, Assay pauses the experiment. The message shows current cost, budget, and progress. To continue, increase the limit in the config and resume:</p>
+
+<pre>assay generate --resume --config experiment.yaml</pre>
+
+    <p>Cost tracking persists across resume cycles &mdash; it continues from the accumulated amount, not from zero.</p>
+
+    <p>Omit <code>budget_limit</code> entirely to run without cost checks.</p>
+
+    <h2 id="pause-resume">Pause, Resume, and Recovery</h2>
+
+    <h3 id="pause-signals">How pausing works</h3>
+
+    <table>
+      <caption>Table 2 &mdash; Pause triggers and behaviour</caption>
+      <thead><tr><th>Trigger</th><th>Behaviour</th><th>Resume with</th></tr></thead>
+      <tbody>
+        <tr><td>Ctrl+C (SIGINT)</td><td>Completes in-flight calls, saves state</td><td><code>--resume</code></td></tr>
+        <tr><td>Budget exceeded</td><td>Pauses after the call that triggered it</td><td>Increase budget, <code>--resume</code></td></tr>
+        <tr><td>Retries exhausted</td><td>Pauses, reports the failed item</td><td><code>--resume</code> (retries the failed item first)</td></tr>
+        <tr><td>Safety refusal</td><td>Retries once, pauses if it recurs</td><td>Modify prompt, <code>--resume</code></td></tr>
+        <tr><td>Process kill (SIGTERM)</td><td>State saved up to last completed item</td><td><code>--resume</code></td></tr>
+      </tbody>
+    </table>
+
+    <h3 id="resume-mechanics">Resume mechanics</h3>
+
+    <p>Resume skips completed items and picks up from where it stopped. For the review phase, the shuffle mapping is preserved &mdash; artefacts keep their anonymised IDs.</p>
+
+    <p>You can modify the config between pause and resume. The audit log records a config hash on each resume so you can verify whether the config changed.</p>
+
+    <div class="warning">
+      <div class="warning-title">Do not change producer groups after partial generation</div>
+      <p>If you change group names, prompts, or sample sizes after generating some artefacts, the resumed run will produce inconsistent data. Change the config only for operational settings (budget, concurrency, retries).</p>
+    </div>
+
+    <h3 id="state-file">The state file</h3>
+
+    <p><code>state.json</code> records completed items, cost, phase status, and shuffle mapping. It is written atomically (temp file + rename) so it is never partially written, even on crash.</p>
+
+    <p>If you need to re-run a phase from scratch, delete the experiment directory and run again without <code>--resume</code>.</p>
+
+    <h2 id="output">Understanding the Output</h2>
+
+    <h3 id="artefact-files">Artefact files</h3>
+
+    <p>Each producer output is stored as a plain text file in <code>artefacts/</code>:</p>
+
+<pre>artefacts/
+  control-001.txt        # Group "control", artefact 1
+  control-002.txt
+  tufte-grounded-001.txt # Group "tufte-grounded", artefact 1
+  tufte-grounded-002.txt</pre>
+
+    <p>File names include the group name. This is fine because reviewers never see file names &mdash; they receive only the content.</p>
+
+    <h3 id="review-files">Review files</h3>
+
+    <p>Reviews are stored under anonymised IDs in per-config subdirectories:</p>
+
+<pre>reviews/
+  quality/                 # Review config name
+    artefact-001-r1.txt    # Anonymised ID, reviewer 1
+    artefact-001-r2.txt    # Same artefact, reviewer 2
+    artefact-001-r3.txt    # Same artefact, reviewer 3
+    artefact-002-r1.txt</pre>
+
+    <p>The anonymised IDs (<code>artefact-001</code>, etc.) are assigned by shuffling &mdash; they do not correspond to the original artefact numbering. This is by design.</p>
+
+    <h3 id="csv-output">CSV output</h3>
+
+    <p>The extract phase produces one CSV per review config (or a single <code>scores.csv</code> if only one config exists):</p>
+
+<pre>artefact,reviewer,data_ink_ratio,clarity,aesthetics,overall
+artefact-001,1,8.5,7.0,8.0,7.8
+artefact-001,2,9.0,8.5,7.5,8.3
+artefact-001,3,7.5,8.0,8.5,8.0
+artefact-002,1,6.0,5.5,6.5,6.0</pre>
+
+    <p>Values are numeric (floats). Empty cells mean the reviewer's response did not contain that score field.</p>
+
+    <h3 id="group-mapping">Group mapping (unblinding)</h3>
+
+    <p>The group mapping CSV maps anonymised IDs back to producer groups:</p>
+
+<pre>anonymised_id,group
+artefact-001,control
+artefact-002,tufte-grounded
+artefact-003,control</pre>
+
+    <p>To analyse by group, join the scores CSV with the group mapping on the <code>artefact</code>/<code>anonymised_id</code> column:</p>
+
+<pre># Python
+import pandas as pd
+
+scores = pd.read_csv("results/scores.csv")
+groups = pd.read_csv("results/group-mapping.csv")
+merged = scores.merge(groups, left_on="artefact", right_on="anonymised_id")
+
+# Compare groups
+merged.groupby("group")["overall"].describe()</pre>
+
+    <h3 id="audit-log">Audit log</h3>
+
+    <p>The <code>audit.jsonl</code> file records every API call, error, pause, and resume as newline-delimited JSON. Each event includes a timestamp. Key events:</p>
+
+    <table>
+      <caption>Table 3 &mdash; Audit event types</caption>
+      <thead><tr><th>Event</th><th>Contains</th></tr></thead>
+      <tbody>
+        <tr><td><code>experiment_start</code></td><td>Config hash (SHA-256)</td></tr>
+        <tr><td><code>generate_call</code></td><td>Item ID, group, provider, model, prompt hash, timestamps, tokens, cost</td></tr>
+        <tr><td><code>review_call</code></td><td>Artefact ID (anonymised), review config, reviewer number, <code>blindness_verified: true</code></td></tr>
+        <tr><td><code>error</code></td><td>Item ID, error type, message, retry count</td></tr>
+        <tr><td><code>pause</code></td><td>Reason (user, budget, error), progress count</td></tr>
+        <tr><td><code>resume</code></td><td>Config hash, progress count</td></tr>
+        <tr><td><code>phase_complete</code></td><td>Phase name, total items, total cost, total tokens</td></tr>
+      </tbody>
+    </table>
+
+    <p>The audit log proves that reviewer blindness was maintained (every review call includes <code>blindness_verified: true</code>) and that the experiment was run with the claimed configuration (config hash at start and on each resume).</p>
+
+    <h2 id="troubleshooting">Troubleshooting</h2>
+
+    <h3 id="rate-limits">Rate limits</h3>
+
+    <p>If a provider returns a 429 (rate limit) error, Assay retries with exponential backoff: 1s, 2s, 4s, etc. If retries are exhausted (default: 3), the experiment pauses. Lower the <code>concurrency</code> for that provider and resume.</p>
+
+    <h3 id="empty-scores">Empty scores in CSV</h3>
+
+    <p>Check that <code>score_format.fields</code> names match the reviewer prompt exactly. Open a review file and verify the format. The parser looks for <code>{field_name}: {number}</code> on its own line.</p>
+
+    <h3 id="auth-errors">Authentication errors</h3>
+
+    <p>Assay reads API keys from environment variables. Verify they are set:</p>
+
+<pre>echo $ANTHROPIC_API_KEY
+echo $OPENAI_API_KEY
+echo $GOOGLE_API_KEY</pre>
+
+    <p>Auth errors are not retryable &mdash; the experiment pauses immediately. Fix the key and resume.</p>
+
+    <h3 id="context-limits">Context window limits</h3>
+
+    <p>Reviewer prompts include the full artefact content. If artefacts are large (long code, extensive text), the combined prompt may exceed the model's context window. Assay does not chunk or summarise &mdash; design prompts that produce artefacts fitting the reviewer model's limits.</p>
+
+    <h2 id="recipe-complete">Complete Experiment Recipe</h2>
+
+    <p>End-to-end example: test whether Tufte-grounded prompts produce better dashboards.</p>
+
+<pre># 1. Set up environment
+export ANTHROPIC_API_KEY="sk-ant-..."
+mkdir dashboard-experiment &amp;&amp; cd dashboard-experiment
+
+# 2. Create experiment.yaml (see Quick Start in README)
+
+# 3. Generate artefacts
+assay generate --config experiment.yaml
+# Output: "Generate complete. 20 artefacts in grounding-experiment-..."
+
+# 4. Inspect a few artefacts
+cat experiments/grounding-experiment-*/artefacts/control-001.txt | head -20
+cat experiments/grounding-experiment-*/artefacts/tufte-grounded-001.txt | head -20
+
+# 5. Run blind reviews
+assay review --config experiment.yaml
+# Output: "Review complete. 60 reviews in ..."
+
+# 6. Extract scores
+assay extract --config experiment.yaml
+# Output: "Extract complete. 1 CSV(s) in .../results"
+
+# 7. Analyse
+python3 -c "
+import glob, pandas as pd
+scores = pd.read_csv(glob.glob('experiments/grounding-experiment-*/results/scores.csv')[0])
+groups = pd.read_csv(glob.glob('experiments/grounding-experiment-*/results/group-mapping.csv')[0])
+m = scores.merge(groups, left_on='artefact', right_on='anonymised_id')
+print(m.groupby('group')[['data_ink_ratio','clarity','overall']].mean())
+"</pre>
+
+  </main>
+
+  <script>
+  (function () {
+    const toc = document.getElementById('toc');
+    const headings = document.querySelectorAll('h2[id], h3[id]');
+    const links = [];
+
+    headings.forEach(function (h) {
+      const a = document.createElement('a');
+      a.href = '#' + h.id;
+      a.textContent = h.textContent;
+      if (h.tagName === 'H3') a.classList.add('toc-h3');
+      toc.appendChild(a);
+      links.push({ el: a, target: h });
+    });
+
+    function onScroll() {
+      let current = links[0];
+      for (let i = 0; i < links.length; i++) {
+        if (links[i].target.getBoundingClientRect().top <= 80) current = links[i];
+      }
+      links.forEach(function (l) { l.el.classList.remove('active'); });
+      if (current) {
+        current.el.classList.add('active');
+        const tocEl = document.getElementById('toc');
+        const elTop = current.el.offsetTop - tocEl.offsetTop;
+        const elBot = elTop + current.el.offsetHeight;
+        if (elTop < tocEl.scrollTop || elBot > tocEl.scrollTop + tocEl.clientHeight) {
+          tocEl.scrollTop = elTop - tocEl.clientHeight / 2;
+        }
+      }
+    }
+
+    window.addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+  })();
+  </script>
+</body>
+</html>
