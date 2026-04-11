@@ -90,6 +90,72 @@ class AuditLogger:
             }
         )
 
+    def log_generate_call(
+        self,
+        *,
+        item_id: str,
+        group: str,
+        provider: str,
+        model: str,
+        prompt_hash: str,
+        started: str,
+        completed: str,
+        input_tokens: int,
+        output_tokens: int,
+        cost_usd: float,
+    ) -> None:
+        """Log a generate_call event for a single artefact API call."""
+        self._write_event(
+            {
+                "event": "generate_call",
+                "item_id": item_id,
+                "group": group,
+                "provider": provider,
+                "model": model,
+                "prompt_hash": prompt_hash,
+                "started": started,
+                "completed": completed,
+                "input_tokens": input_tokens,
+                "output_tokens": output_tokens,
+                "cost_usd": cost_usd,
+            }
+        )
+
+    def log_review_call(
+        self,
+        *,
+        artefact_id: str,
+        review_config: str,
+        reviewer_num: int,
+        provider: str,
+        model: str,
+        prompt_hash: str,
+        started: str,
+        completed: str,
+        input_tokens: int,
+        output_tokens: int,
+        cost_usd: float,
+        blindness_verified: bool,
+    ) -> None:
+        """Log a review_call event for a single review API call."""
+        self._write_event(
+            {
+                "event": "review_call",
+                "artefact_id": artefact_id,
+                "review_config": review_config,
+                "reviewer_num": reviewer_num,
+                "provider": provider,
+                "model": model,
+                "prompt_hash": prompt_hash,
+                "started": started,
+                "completed": completed,
+                "input_tokens": input_tokens,
+                "output_tokens": output_tokens,
+                "cost_usd": cost_usd,
+                "blindness_verified": blindness_verified,
+            }
+        )
+
     def log_phase_complete(
         self,
         *,

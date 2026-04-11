@@ -1,7 +1,7 @@
 """Tests for audit trail — JSONL event logging (P3-C03).
 
-Test cases: TC-AU-1-01, -02, -03, TC-AU-2-01, -02, TC-AU-3-01,
-            TC-AU-4-01, -02, TC-AU-5-01
+Test cases: TC-AU-1-01, -02, -03, -04, TC-AU-2-01, -02, -03,
+            TC-AU-3-01, TC-AU-4-01, -02, TC-AU-5-01, -02
 """
 
 import hashlib
@@ -142,6 +142,90 @@ def test_prompt_hash_is_sha256(tmp_path):
     expected = "sha256:" + hashlib.sha256(prompt.encode()).hexdigest()
 
     assert compute_hash(prompt) == expected
+
+
+# --- generate_call ---
+
+
+def test_generate_call_logged(tmp_path):
+    """TC-AU-1-01: generate_call event records all per-call fields."""
+    from assay.engine.audit import AuditLogger
+
+    audit_path = tmp_path / "audit.jsonl"
+    logger = AuditLogger(audit_path)
+
+    logger.log_generate_call(
+        item_id="control-03",
+        group="control",
+        provider="anthropic",
+        model="claude-sonnet-4-6",
+        prompt_hash="sha256:abc123",
+        started="2026-04-05T18:00:00+00:00",
+        completed="2026-04-05T18:00:05+00:00",
+        input_tokens=1500,
+        output_tokens=3000,
+        cost_usd=0.045,
+    )
+
+    events = _read_events(audit_path)
+    assert len(events) == 1
+    e = events[0]
+    assert e["event"] == "generate_call"
+    assert e["item_id"] == "control-03"
+    assert e["group"] == "control"
+    assert e["provider"] == "anthropic"
+    assert e["model"] == "claude-sonnet-4-6"
+    assert e["prompt_hash"] == "sha256:abc123"
+    assert e["started"] == "2026-04-05T18:00:00+00:00"
+    assert e["completed"] == "2026-04-05T18:00:05+00:00"
+    assert e["input_tokens"] == 1500
+    assert e["output_tokens"] == 3000
+    assert e["cost_usd"] == 0.045
+    assert "timestamp" in e
+
+
+# --- review_call ---
+
+
+def test_review_call_logged_with_blindness(tmp_path):
+    """TC-AU-1-02, TC-AU-3-01: review_call event has all fields + blindness_verified."""
+    from assay.engine.audit import AuditLogger
+
+    audit_path = tmp_path / "audit.jsonl"
+    logger = AuditLogger(audit_path)
+
+    logger.log_review_call(
+        artefact_id="artefact-007",
+        review_config="quality",
+        reviewer_num=2,
+        provider="openai",
+        model="gpt-4o",
+        prompt_hash="sha256:def456",
+        started="2026-04-05T19:00:00+00:00",
+        completed="2026-04-05T19:00:03+00:00",
+        input_tokens=2000,
+        output_tokens=500,
+        cost_usd=0.012,
+        blindness_verified=True,
+    )
+
+    events = _read_events(audit_path)
+    assert len(events) == 1
+    e = events[0]
+    assert e["event"] == "review_call"
+    assert e["artefact_id"] == "artefact-007"
+    assert e["review_config"] == "quality"
+    assert e["reviewer_num"] == 2
+    assert e["provider"] == "openai"
+    assert e["model"] == "gpt-4o"
+    assert e["prompt_hash"] == "sha256:def456"
+    assert e["started"] == "2026-04-05T19:00:00+00:00"
+    assert e["completed"] == "2026-04-05T19:00:03+00:00"
+    assert e["input_tokens"] == 2000
+    assert e["output_tokens"] == 500
+    assert e["cost_usd"] == 0.012
+    assert e["blindness_verified"] is True
+    assert "timestamp" in e
 
 
 # --- phase_complete ---

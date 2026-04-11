@@ -11,12 +11,13 @@ from __future__ import annotations
 import logging
 import random
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 import click
 
-from assay.engine.audit import AuditLogger
-from assay.engine.cost import CostTracker
+from assay.engine.audit import AuditLogger, compute_hash
+from assay.engine.cost import CostTracker, calculate_cost
 from assay.engine.dispatcher import dispatch_items, resolve_phase_status
 from assay.engine.progress import format_progress
 from assay.engine.signals import PauseController
@@ -156,6 +157,7 @@ async def run_review(
 
     # Build item lookup for process_fn
     work_lookup = {item.review_id: item for item in work_items}
+    call_start_times: dict[str, str] = {}
 
     reviews_created = 0
 
@@ -164,7 +166,11 @@ async def run_review(
         provider: LLMProvider,
     ) -> GenerateResult:
         item = work_lookup[item_id]
-        click.echo(f"  Sending review {item.anonymised_id}-r{item.reviewer_num} to {item.provider_name}/{item.model}...", err=True)
+        call_start_times[item_id] = datetime.now(timezone.utc).isoformat()
+        click.echo(
+            f"  Sending review {item.anonymised_id}-r{item.reviewer_num} to {item.provider_name}/{item.model}...",
+            err=True,
+        )
         return await provider.generate(
             model=item.model,
             system_prompt=item.system_prompt,
@@ -180,6 +186,22 @@ async def run_review(
         state.review.failed.pop(item_id, None)
         state.cost = cost_tracker.to_dict()
         save_state(state, state_path)
+
+        # Per-call audit with blindness verification (AU-1-02, AU-3-01)
+        audit.log_review_call(
+            artefact_id=item.anonymised_id,
+            review_config=item.review_config_name,
+            reviewer_num=item.reviewer_num,
+            provider=item.provider_name,
+            model=item.model,
+            prompt_hash=compute_hash(item.user_prompt),
+            started=call_start_times.pop(item_id, ""),
+            completed=datetime.now(timezone.utc).isoformat(),
+            input_tokens=result.input_tokens,
+            output_tokens=result.output_tokens,
+            cost_usd=calculate_cost(result),
+            blindness_verified=True,
+        )
 
         # Progress (I2)
         click.echo(

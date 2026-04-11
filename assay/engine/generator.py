@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 import click
 
-from assay.engine.audit import AuditLogger
-from assay.engine.cost import CostTracker, provisional_cost
+from assay.engine.audit import AuditLogger, compute_hash
+from assay.engine.cost import CostTracker, calculate_cost, provisional_cost
 from assay.engine.dispatcher import collect_stream, dispatch_items, resolve_phase_status
 from assay.engine.progress import format_progress
 from assay.errors import BudgetExceededError
@@ -148,6 +149,7 @@ async def run_generate(
 
     # Build item-id-to-work-item lookup for process_fn
     work_lookup = {item.artefact_id: item for item in work_items}
+    call_start_times: dict[str, str] = {}
 
     artefacts_created = 0
 
@@ -156,6 +158,7 @@ async def run_generate(
         provider: LLMProvider,
     ) -> GenerateResult:
         item = work_lookup[item_id]
+        call_start_times[item_id] = datetime.now(timezone.utc).isoformat()
         click.echo(f"  Sending {item_id} to {item.provider_name}/{item.model}...", err=True)
         if config.streaming:
             stream = provider.generate_stream(
@@ -199,6 +202,22 @@ async def run_generate(
         state.generate.failed.pop(item_id, None)
         state.cost = cost_tracker.to_dict()
         save_state(state, state_path)
+
+        # Per-call audit (AU-1-01)
+        item = work_lookup[item_id]
+        prompt_text = (item.system_prompt or "") + item.user_prompt
+        audit.log_generate_call(
+            item_id=item_id,
+            group=item.group_name,
+            provider=item.provider_name,
+            model=item.model,
+            prompt_hash=compute_hash(prompt_text),
+            started=call_start_times.pop(item_id, ""),
+            completed=datetime.now(timezone.utc).isoformat(),
+            input_tokens=result.input_tokens,
+            output_tokens=result.output_tokens,
+            cost_usd=calculate_cost(result),
+        )
 
         # Progress (I2)
         click.echo(
