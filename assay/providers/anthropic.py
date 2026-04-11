@@ -19,7 +19,7 @@ class AnthropicProvider:
     ) -> GenerateResult:
         kwargs: dict[str, Any] = {
             "model": model,
-            "max_tokens": 4096,
+            "max_tokens": 32768,
             "messages": [{"role": "user", "content": user_prompt}],
         }
         if system_prompt is not None:
@@ -53,7 +53,7 @@ class AnthropicProvider:
     ) -> AsyncIterator[StreamChunk]:
         kwargs: dict[str, Any] = {
             "model": model,
-            "max_tokens": 4096,
+            "max_tokens": 32768,
             "messages": [{"role": "user", "content": user_prompt}],
         }
         if system_prompt is not None:

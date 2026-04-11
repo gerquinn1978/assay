@@ -37,6 +37,12 @@ def calculate_cost(result: GenerateResult, warned: set[tuple[str, str]] | None =
     provider_pricing = PRICING.get(result.provider, {})
     model_pricing = provider_pricing.get(result.model)
     if model_pricing is None:
+        # Fallback: try prefix match for versioned model IDs (e.g. gpt-5.4-2026-03-05 -> gpt-5.4)
+        for known_model, pricing in provider_pricing.items():
+            if result.model.startswith(known_model):
+                model_pricing = pricing
+                break
+    if model_pricing is None:
         if warned is not None:
             key = (result.provider, result.model)
             if key not in warned:
@@ -56,7 +62,13 @@ def calculate_cost(result: GenerateResult, warned: set[tuple[str, str]] | None =
 
 def provisional_cost(provider: str, model: str, input_tokens: int, output_tokens: int) -> float:
     """Estimate cost from raw token counts without a GenerateResult."""
-    model_pricing = PRICING.get(provider, {}).get(model)
+    provider_pricing = PRICING.get(provider, {})
+    model_pricing = provider_pricing.get(model)
+    if model_pricing is None:
+        for known_model, pricing in provider_pricing.items():
+            if model.startswith(known_model):
+                model_pricing = pricing
+                break
     if model_pricing is None:
         return 0.0
     return (
