@@ -91,6 +91,8 @@
         <tr><td>Lee Copeland</td><td><em>A Practitioner&rsquo;s Guide to Software Test Design</em></td><td>Technique selection: equivalence class, boundary value, decision table, state transition, use case testing</td></tr>
         <tr><td>Boris Beizer</td><td><em>Software Testing Techniques</em> (2nd ed.)</td><td>Thoroughness: rigorous boundary analysis, error guessing heuristics</td></tr>
         <tr><td>Dan North</td><td>&ldquo;Introducing BDD&rdquo;</td><td>Output format: Given/When/Then structure, scenario naming, specification by example</td></tr>
+        <tr><td>David MacIver</td><td><em>Hypothesis documentation and research papers</em></td><td>Property-based test specifications for data preservation, idempotency, and mathematical invariants</td></tr>
+        <tr><td>OWASP Foundation</td><td><em>Testing Guide v4.2</em>, <em>Top 10</em></td><td>Security test cases for credential exposure, deserialization, and information leakage</td></tr>
         <tr><td>Cem Kaner</td><td><em>Testing Computer Software</em> (2nd ed.)</td><td>Risk-based prioritisation, consumer software testing heuristics</td></tr>
       </tbody>
     </table>
@@ -116,9 +118,9 @@
     <h2 id="overview">Test Suite Overview</h2>
 
     <ul>
-      <li><strong>Total test cases:</strong> 87</li>
-      <li><strong>Must:</strong> 61 | <strong>Should:</strong> 22 | <strong>Could:</strong> 4</li>
-      <li><strong>Techniques applied:</strong> Use case testing, decision table testing, equivalence class partitioning, boundary value analysis, state transition testing (Copeland/Beizer)</li>
+      <li><strong>Total test cases:</strong> 97</li>
+      <li><strong>Must:</strong> 70 | <strong>Should:</strong> 23 | <strong>Could:</strong> 4</li>
+      <li><strong>Techniques applied:</strong> Use case testing, decision table testing, equivalence class partitioning, boundary value analysis, state transition testing (Copeland/Beizer), property-based testing (MacIver), security testing (OWASP)</li>
       <li><strong>Coverage:</strong> All 33 requirements have at least one test case</li>
     </ul>
 
@@ -159,6 +161,20 @@
         <p><strong>When</strong> the user runs <code>assay generate bad.yaml</code></p>
         <p><strong>Then</strong> the tool exits with a YAML parse error indicating the line number</p>
         <p><strong>And</strong> no API calls are made</p>
+      </div>
+      <div class="tc-trace">Requirement: ED-1</div>
+    </div>
+
+    <div class="test-case">
+      <div class="tc-id">TC-ED-1-04 <span class="priority must">Must</span> [SECURITY]</div>
+      <div class="tc-name">YAML config resists deserialization attacks</div>
+      <div class="tc-bdd">
+        <p><strong>Attack vector:</strong> CWE-502 Deserialization of Untrusted Data</p>
+        <p><strong>Given</strong> a YAML config file containing a Python object tag <code>!!python/object/apply:os.system ["rm -rf /"]</code></p>
+        <p><strong>When</strong> the user runs <code>assay generate malicious.yaml</code></p>
+        <p><strong>Then</strong> the tool rejects the tag or uses safe YAML loading</p>
+        <p><strong>And</strong> no system command is executed</p>
+        <p><strong>And</strong> the tool reports a parse error</p>
       </div>
       <div class="tc-trace">Requirement: ED-1</div>
     </div>
@@ -407,6 +423,20 @@
       <div class="tc-trace">Requirement: LP-2, EP-10</div>
     </div>
 
+    <div class="test-case">
+      <div class="tc-id">TC-LP-2-03 <span class="priority must">Must</span> [SECURITY]</div>
+      <div class="tc-name">API keys do not appear in output files</div>
+      <div class="tc-bdd">
+        <p><strong>Attack vector:</strong> CWE-532 Insertion of Sensitive Information into Log File</p>
+        <p><strong>Given</strong> valid API keys set in environment variables</p>
+        <p><strong>When</strong> a full experiment completes (generate, review, extract)</p>
+        <p><strong>Then</strong> no file in the output directory contains any API key string</p>
+        <p><strong>And</strong> the audit log does not contain any API key string</p>
+        <p><strong>And</strong> the state file does not contain any API key string</p>
+      </div>
+      <div class="tc-trace">Requirement: LP-2, AU-1</div>
+    </div>
+
     <h3 id="lp-3">LP-3: Model Identifier</h3>
 
     <div class="test-case">
@@ -497,6 +527,16 @@
     <h3 id="ep-4">EP-4: Extract Phase</h3>
 
     <div class="test-case">
+      <div class="tc-id">TC-EP-4-03 <span class="priority must">Must</span> [PROPERTY]</div>
+      <div class="tc-name">Extract preserves all review data</div>
+      <div class="tc-bdd">
+        <p><strong>Property:</strong> For all sets of review files with valid score formats, the output CSV contains exactly one row per review file and no review file is omitted or duplicated</p>
+        <p><strong>Counterexample strategy:</strong> single review, many reviews (500+), reviews with scores at boundary values (0, 10), mixed valid/invalid reviews</p>
+      </div>
+      <div class="tc-trace">Requirement: EP-4, DO-1</div>
+    </div>
+
+    <div class="test-case">
       <div class="tc-id">TC-EP-4-01 <span class="priority must">Must</span></div>
       <div class="tc-name">CSV has correct structure</div>
       <div class="tc-bdd">
@@ -543,6 +583,19 @@
     </div>
 
     <div class="test-case">
+      <div class="tc-id">TC-EP-5-03 <span class="priority must">Must</span> [SECURITY]</div>
+      <div class="tc-name">Internal file paths do not leak group identity</div>
+      <div class="tc-bdd">
+        <p><strong>Attack vector:</strong> CWE-200 Exposure of Sensitive Information</p>
+        <p><strong>Given</strong> artefacts stored at paths like <code>output/artefacts/group-fully-grounded/artefact-001.txt</code></p>
+        <p><strong>When</strong> the review phase constructs reviewer prompts</p>
+        <p><strong>Then</strong> no file path, directory name, or path fragment appears in the prompt</p>
+        <p><strong>And</strong> the artefact is referenced only by its anonymised identifier</p>
+      </div>
+      <div class="tc-trace">Requirement: EP-5, AU-3</div>
+    </div>
+
+    <div class="test-case">
       <div class="tc-id">TC-EP-6-01 <span class="priority must">Must</span></div>
       <div class="tc-name">Artefacts are shuffled before review</div>
       <div class="tc-bdd">
@@ -560,6 +613,16 @@
         <p><strong>Given</strong> a completed review with shuffled artefact identifiers</p>
         <p><strong>When</strong> the extract phase reads the shuffle mapping</p>
         <p><strong>Then</strong> each anonymised identifier maps back to its original group</p>
+      </div>
+      <div class="tc-trace">Requirement: EP-6</div>
+    </div>
+
+    <div class="test-case">
+      <div class="tc-id">TC-EP-6-03 <span class="priority must">Must</span> [PROPERTY]</div>
+      <div class="tc-name">Shuffle preserves all artefacts</div>
+      <div class="tc-bdd">
+        <p><strong>Property:</strong> For all sets of artefacts across any number of groups, the shuffled sequence contains every original artefact exactly once and len(shuffled) == len(original)</p>
+        <p><strong>Counterexample strategy:</strong> single artefact, two artefacts from same group, large sets (100+), groups with unequal sizes</p>
       </div>
       <div class="tc-trace">Requirement: EP-6</div>
     </div>
@@ -903,6 +966,16 @@
       <div class="tc-trace">Requirement: CM-1</div>
     </div>
 
+    <div class="test-case">
+      <div class="tc-id">TC-CM-1-04 <span class="priority must">Must</span> [PROPERTY]</div>
+      <div class="tc-name">Accumulated cost equals sum of individual call costs</div>
+      <div class="tc-bdd">
+        <p><strong>Property:</strong> For all sequences of completed API calls with known token counts, accumulated_cost == sum(cost(call_i)) where cost(call) = input_tokens &times; input_price + output_tokens &times; output_price</p>
+        <p><strong>Counterexample strategy:</strong> single call, many small calls, calls with zero output tokens, calls across different providers with different pricing</p>
+      </div>
+      <div class="tc-trace">Requirement: CM-1, CM-2</div>
+    </div>
+
     <h3 id="cm-2">CM-2: Cost Persistence</h3>
 
     <div class="test-case">
@@ -1000,6 +1073,16 @@
         <p><strong>Given</strong> a CSV with anonymised identifiers and a group mapping file</p>
         <p><strong>When</strong> a user joins the two files on artefact identifier</p>
         <p><strong>Then</strong> each review row can be labelled with its producer group</p>
+      </div>
+      <div class="tc-trace">Requirement: DO-2</div>
+    </div>
+
+    <div class="test-case">
+      <div class="tc-id">TC-DO-2-03 <span class="priority must">Must</span> [PROPERTY]</div>
+      <div class="tc-name">Group mapping is a complete bijection</div>
+      <div class="tc-bdd">
+        <p><strong>Property:</strong> For all experiments with N artefacts across G groups, the group mapping contains exactly N entries and every artefact identifier in the CSV appears exactly once in the mapping and every mapping entry points to a valid group name</p>
+        <p><strong>Counterexample strategy:</strong> single group, many groups with 1 artefact each, groups with unequal sizes, maximum artefact counts</p>
       </div>
       <div class="tc-trace">Requirement: DO-2</div>
     </div>
@@ -1104,6 +1187,20 @@
       <div class="tc-trace">Requirement: AU-1</div>
     </div>
 
+    <div class="test-case">
+      <div class="tc-id">TC-AU-1-04 <span class="priority must">Must</span> [SECURITY]</div>
+      <div class="tc-name">Audit log does not contain sensitive content</div>
+      <div class="tc-bdd">
+        <p><strong>Attack vector:</strong> CWE-532 Insertion of Sensitive Information into Log File</p>
+        <p><strong>Given</strong> a completed experiment with API calls to multiple providers</p>
+        <p><strong>When</strong> the audit log is inspected</p>
+        <p><strong>Then</strong> it contains prompt hashes (not raw prompt text)</p>
+        <p><strong>And</strong> it does not contain full API response bodies</p>
+        <p><strong>And</strong> it does not contain API keys or authentication tokens</p>
+      </div>
+      <div class="tc-trace">Requirement: AU-1, LP-2</div>
+    </div>
+
     <h3 id="au-2">AU-2: Config Hash</h3>
 
     <div class="test-case">
@@ -1125,6 +1222,16 @@
         <p><strong>When</strong> the audit log is inspected</p>
         <p><strong>Then</strong> a <code>resume</code> event contains the config hash</p>
         <p><strong>And</strong> if the config was modified, the hash differs from the start hash</p>
+      </div>
+      <div class="tc-trace">Requirement: AU-2</div>
+    </div>
+
+    <div class="test-case">
+      <div class="tc-id">TC-AU-2-03 <span class="priority must">Must</span> [PROPERTY]</div>
+      <div class="tc-name">Config hash is deterministic</div>
+      <div class="tc-bdd">
+        <p><strong>Property:</strong> For all valid experiment config files, SHA-256(config_bytes) produces the same hash on every invocation</p>
+        <p><strong>Counterexample strategy:</strong> configs with unicode characters, trailing whitespace, different line endings (LF vs CRLF), empty optional fields</p>
       </div>
       <div class="tc-trace">Requirement: AU-2</div>
     </div>
@@ -1179,6 +1286,16 @@
       <div class="tc-trace">Requirement: AU-5</div>
     </div>
 
+    <div class="test-case">
+      <div class="tc-id">TC-AU-5-02 <span class="priority should">Should</span> [PROPERTY]</div>
+      <div class="tc-name">Prompt hash is deterministic</div>
+      <div class="tc-bdd">
+        <p><strong>Property:</strong> For all valid prompt strings, SHA-256(prompt_bytes) produces the same hash on every invocation and different prompts produce different hashes</p>
+        <p><strong>Counterexample strategy:</strong> prompts with unicode, empty prompts, prompts differing by a single character, very long prompts (100k chars)</p>
+      </div>
+      <div class="tc-trace">Requirement: AU-5</div>
+    </div>
+
     <!-- ════════════════════════════════════════ -->
     <h2 id="traceability">Traceability Matrix</h2>
 
@@ -1188,7 +1305,7 @@
         <tr><th>Requirement</th><th>Test Cases</th><th>Coverage</th></tr>
       </thead>
       <tbody>
-        <tr><td>ED-1</td><td>TC-ED-1-01, -02, -03</td><td>Covered</td></tr>
+        <tr><td>ED-1</td><td>TC-ED-1-01, -02, -03, -04</td><td>Covered</td></tr>
         <tr><td>ED-2</td><td>TC-ED-2-01, -02, -03</td><td>Covered</td></tr>
         <tr><td>ED-3</td><td>TC-ED-3-01, -02</td><td>Covered</td></tr>
         <tr><td>ED-4</td><td>TC-ED-4-01, -02</td><td>Covered</td></tr>
@@ -1196,15 +1313,15 @@
         <tr><td>ED-6</td><td>TC-ED-6-01</td><td>Covered</td></tr>
         <tr><td>ED-7</td><td>TC-ED-7-01, -02, -03</td><td>Covered</td></tr>
         <tr><td>LP-1</td><td>TC-LP-1-01, -02, -03</td><td>Covered</td></tr>
-        <tr><td>LP-2</td><td>TC-LP-2-01, -02</td><td>Covered</td></tr>
+        <tr><td>LP-2</td><td>TC-LP-2-01, -02, -03</td><td>Covered</td></tr>
         <tr><td>LP-3</td><td>TC-LP-3-01</td><td>Covered</td></tr>
         <tr><td>LP-4</td><td>N/A</td><td>Acknowledged</td></tr>
         <tr><td>EP-1</td><td>TC-EP-1-01, -02, -03, -04</td><td>Covered</td></tr>
         <tr><td>EP-2</td><td>TC-EP-2-01</td><td>Covered</td></tr>
         <tr><td>EP-3</td><td>TC-EP-3-01</td><td>Covered</td></tr>
-        <tr><td>EP-4</td><td>TC-EP-4-01, -02</td><td>Covered</td></tr>
-        <tr><td>EP-5</td><td>TC-EP-5-01, -02</td><td>Covered</td></tr>
-        <tr><td>EP-6</td><td>TC-EP-6-01, -02</td><td>Covered</td></tr>
+        <tr><td>EP-4</td><td>TC-EP-4-01, -02, -03</td><td>Covered</td></tr>
+        <tr><td>EP-5</td><td>TC-EP-5-01, -02, -03</td><td>Covered</td></tr>
+        <tr><td>EP-6</td><td>TC-EP-6-01, -02, -03</td><td>Covered</td></tr>
         <tr><td>EP-7</td><td>TC-EP-7-01, -02</td><td>Covered</td></tr>
         <tr><td>EP-8</td><td>TC-EP-8-01, -02, -03, -04, -05, -06, -07, -08, -09, -10</td><td>Covered</td></tr>
         <tr><td>EP-9</td><td>TC-EP-9-01, -02</td><td>Covered</td></tr>
@@ -1213,20 +1330,20 @@
         <tr><td>EP-12</td><td>TC-EP-12-01, -02, -03</td><td>Covered</td></tr>
         <tr><td>EP-13</td><td>TC-EP-13-01</td><td>Covered</td></tr>
         <tr><td>EP-14</td><td>TC-EP-14-01, -02</td><td>Covered</td></tr>
-        <tr><td>CM-1</td><td>TC-CM-1-01, -02, -03</td><td>Covered</td></tr>
+        <tr><td>CM-1</td><td>TC-CM-1-01, -02, -03, -04</td><td>Covered</td></tr>
         <tr><td>CM-2</td><td>TC-CM-2-01, -02</td><td>Covered</td></tr>
         <tr><td>CM-3</td><td>TC-CM-3-01</td><td>Covered</td></tr>
         <tr><td>CM-4</td><td>TC-CM-4-01</td><td>Covered</td></tr>
         <tr><td>DO-1</td><td>TC-DO-1-01, -02</td><td>Covered</td></tr>
-        <tr><td>DO-2</td><td>TC-DO-2-01, -02</td><td>Covered</td></tr>
+        <tr><td>DO-2</td><td>TC-DO-2-01, -02, -03</td><td>Covered</td></tr>
         <tr><td>DO-3</td><td>TC-DO-3-01, -02</td><td>Covered</td></tr>
         <tr><td>DO-4</td><td>TC-DO-4-01, -02</td><td>Covered</td></tr>
         <tr><td>DO-5</td><td>TC-DO-5-01</td><td>Covered</td></tr>
-        <tr><td>AU-1</td><td>TC-AU-1-01, -02, -03</td><td>Covered</td></tr>
-        <tr><td>AU-2</td><td>TC-AU-2-01, -02</td><td>Covered</td></tr>
+        <tr><td>AU-1</td><td>TC-AU-1-01, -02, -03, -04</td><td>Covered</td></tr>
+        <tr><td>AU-2</td><td>TC-AU-2-01, -02, -03</td><td>Covered</td></tr>
         <tr><td>AU-3</td><td>TC-AU-3-01</td><td>Covered</td></tr>
         <tr><td>AU-4</td><td>TC-AU-4-01, -02</td><td>Covered</td></tr>
-        <tr><td>AU-5</td><td>TC-AU-5-01</td><td>Covered</td></tr>
+        <tr><td>AU-5</td><td>TC-AU-5-01, -02</td><td>Covered</td></tr>
       </tbody>
     </table>
 
@@ -1235,11 +1352,28 @@
 
     <ul>
       <li><strong>38 requirements</strong> assessed. 37 covered by test cases. 1 acknowledged as architecture constraint (LP-4).</li>
-      <li><strong>87 test cases</strong> generated: 61 Must, 22 Should, 4 Could.</li>
-      <li><strong>Techniques:</strong> use case testing, equivalence class partitioning, decision table testing, boundary value analysis, state transition testing.</li>
-      <li><strong>Highest-risk areas:</strong> EP-8 (pause/resume/stop) has 10 test cases after deepening, covering the full state machine. CM-1 budget enforcement with streaming (TC-CM-1-02) is novel behaviour.</li>
+      <li><strong>97 test cases</strong> generated: 70 Must, 23 Should, 4 Could.</li>
+      <li><strong>Techniques:</strong> use case testing, equivalence class partitioning, decision table testing, boundary value analysis, state transition testing, property-based testing (MacIver), security testing (OWASP).</li>
+      <li><strong>Highest-risk areas:</strong> EP-8 (pause/resume/stop) has 10 test cases after deepening, covering the full state machine. CM-1 budget enforcement with streaming (TC-CM-1-02) is novel behaviour. YAML deserialization (TC-ED-1-04) is a critical security gate.</li>
       <li><strong>Acknowledged gap:</strong> LP-4 extensibility should be verified through code review during implementation.</li>
     </ul>
+
+    <!-- ════════════════════════════════════════ -->
+    <h2 id="changelog">Changelog</h2>
+
+    <table>
+      <caption>Document revision history</caption>
+      <thead>
+        <tr><th>Date</th><th>Change</th><th>Reason</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>2026-04-05</td>
+          <td>Added 10 test cases: 6 property-based (MacIver) and 4 security (OWASP). Updated expert panel, overview, traceability matrix, and summary. Total: 87 &rarr; 97.</td>
+          <td>Methodology added MacIver and OWASP experts after initial test case generation. Backfilled to close coverage gaps for data preservation invariants, hash idempotency, cost additivity, YAML deserialization safety, credential exposure, and information leakage.</td>
+        </tr>
+      </tbody>
+    </table>
 
   </main>
 

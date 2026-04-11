@@ -13,6 +13,8 @@ April 2026
 | Lee Copeland | *A Practitioner's Guide to Software Test Design* | Technique selection: equivalence class, boundary value, decision table, state transition, use case testing |
 | Boris Beizer | *Software Testing Techniques* (2nd ed.) | Thoroughness: rigorous boundary analysis, error guessing heuristics |
 | Dan North | "Introducing BDD" | Output format: Given/When/Then structure, scenario naming, specification by example |
+| David MacIver | *Hypothesis documentation and research papers* | Property-based test specifications for data preservation, idempotency, and mathematical invariants |
+| OWASP Foundation | *Testing Guide v4.2*, *Top 10* | Security test cases for credential exposure, deserialization, and information leakage |
 | Cem Kaner | *Testing Computer Software* (2nd ed.) | Risk-based prioritisation, consumer software testing heuristics |
 
 ---
@@ -31,9 +33,9 @@ April 2026
 
 ## Test Suite Overview
 
-- **Total test cases:** 87
-- **Must:** 61 | **Should:** 22 | **Could:** 4
-- **Techniques applied:** Use case testing (Copeland), decision table testing (Copeland), equivalence class partitioning (Copeland), boundary value analysis (Beizer), state transition testing (Copeland)
+- **Total test cases:** 97
+- **Must:** 70 | **Should:** 23 | **Could:** 4
+- **Techniques applied:** Use case testing (Copeland), decision table testing (Copeland), equivalence class partitioning (Copeland), boundary value analysis (Beizer), state transition testing (Copeland), property-based testing (MacIver), security testing (OWASP)
 - **Coverage:** All 33 requirements have at least one test case
 
 ---
@@ -61,6 +63,15 @@ April 2026
   When the user runs `assay generate bad.yaml`
   Then the tool exits with a YAML parse error indicating the line number
   And no API calls are made
+  [Requirement: ED-1]
+
+**TC-ED-1-04: YAML config resists deserialization attacks** **[MUST]** `[SECURITY]`
+  Attack vector: CWE-502 Deserialization of Untrusted Data
+  Given a YAML config file containing a Python object tag `!!python/object/apply:os.system ["rm -rf /"]`
+  When the user runs `assay generate malicious.yaml`
+  Then the tool rejects the tag or uses safe YAML loading
+  And no system command is executed
+  And the tool reports a parse error
   [Requirement: ED-1]
 
 ### ED-2: Producer Groups
@@ -223,6 +234,15 @@ April 2026
   And pauses the experiment
   [Requirement: LP-2, EP-10]
 
+**TC-LP-2-03: API keys do not appear in output files** **[MUST]** `[SECURITY]`
+  Attack vector: CWE-532 Insertion of Sensitive Information into Log File
+  Given valid API keys set in environment variables
+  When a full experiment completes (generate, review, extract)
+  Then no file in the output directory contains any API key string
+  And the audit log does not contain any API key string
+  And the state file does not contain any API key string
+  [Requirement: LP-2, AU-1]
+
 ### LP-3: Model Identifier
 
 **TC-LP-3-01: Specific model identifier is sent to provider** **[MUST]**
@@ -282,6 +302,14 @@ April 2026
 
 ### EP-4: Extract Phase
 
+**TC-EP-4-03: Extract preserves all review data** **[MUST]** `[PROPERTY]`
+  Property: For all sets of review files with valid score formats,
+    the output CSV contains exactly one row per review file
+    and no review file is omitted or duplicated
+  Counterexample strategy: single review, many reviews (500+),
+    reviews with scores at boundary values (0, 10), mixed valid/invalid reviews
+  [Requirement: EP-4, DO-1]
+
 **TC-EP-4-01: CSV has correct structure** **[MUST]**
   Given 6 artefacts reviewed by 3 reviewers each with 4 scoring dimensions
   When the extract phase completes
@@ -312,6 +340,14 @@ April 2026
   And nothing else (no group labels, no file paths with group names, no metadata)
   [Requirement: EP-5]
 
+**TC-EP-5-03: Internal file paths do not leak group identity** **[MUST]** `[SECURITY]`
+  Attack vector: CWE-200 Exposure of Sensitive Information
+  Given artefacts stored at paths like `output/artefacts/group-fully-grounded/artefact-001.txt`
+  When the review phase constructs reviewer prompts
+  Then no file path, directory name, or path fragment appears in the prompt
+  And the artefact is referenced only by its anonymised identifier
+  [Requirement: EP-5, AU-3]
+
 **TC-EP-6-01: Artefacts are shuffled before review** **[MUST]**
   Given 3 groups with 5 artefacts each (15 total)
   When the review phase assigns artefacts to reviewers
@@ -323,6 +359,14 @@ April 2026
   Given a completed review with shuffled artefact identifiers
   When the extract phase reads the shuffle mapping
   Then each anonymised artefact identifier can be mapped back to its original group
+  [Requirement: EP-6]
+
+**TC-EP-6-03: Shuffle preserves all artefacts** **[MUST]** `[PROPERTY]`
+  Property: For all sets of artefacts across any number of groups,
+    the shuffled sequence contains every original artefact exactly once
+    and len(shuffled) == len(original)
+  Counterexample strategy: single artefact, two artefacts from same group,
+    large sets (100+), groups with unequal sizes
   [Requirement: EP-6]
 
 ### EP-7: Concurrency
@@ -547,6 +591,14 @@ April 2026
   And the experiment continues until all artefacts are generated
   [Requirement: CM-1]
 
+**TC-CM-1-04: Accumulated cost equals sum of individual call costs** **[MUST]** `[PROPERTY]`
+  Property: For all sequences of completed API calls with known token counts,
+    accumulated_cost == sum(cost(call_i) for each call_i)
+    where cost(call) = input_tokens * input_price + output_tokens * output_price
+  Counterexample strategy: single call, many small calls, calls with zero output tokens,
+    calls across different providers with different pricing
+  [Requirement: CM-1, CM-2]
+
 ### CM-2: Cost Persistence
 
 **TC-CM-2-01: Accumulated cost survives pause/resume** **[MUST]**
@@ -614,6 +666,15 @@ April 2026
   Then each review row can be labelled with its producer group
   [Requirement: DO-2]
 
+**TC-DO-2-03: Group mapping is a complete bijection** **[MUST]** `[PROPERTY]`
+  Property: For all experiments with N artefacts across G groups,
+    the group mapping contains exactly N entries
+    and every artefact identifier in the CSV appears exactly once in the mapping
+    and every mapping entry points to a valid group name
+  Counterexample strategy: single group, many groups with 1 artefact each,
+    groups with unequal sizes, maximum artefact counts
+  [Requirement: DO-2]
+
 ### DO-3: Raw File Storage
 
 **TC-DO-3-01: Raw artefact files contain full LLM response** **[SHOULD]**
@@ -676,6 +737,15 @@ April 2026
   And events from after the resume are appended, not replacing earlier entries
   [Requirement: AU-1]
 
+**TC-AU-1-04: Audit log does not contain sensitive content** **[MUST]** `[SECURITY]`
+  Attack vector: CWE-532 Insertion of Sensitive Information into Log File
+  Given a completed experiment with API calls to multiple providers
+  When the audit log is inspected
+  Then it contains prompt hashes (not raw prompt text)
+  And it does not contain full API response bodies
+  And it does not contain API keys or authentication tokens
+  [Requirement: AU-1, LP-2]
+
 ### AU-2: Config Hash
 
 **TC-AU-2-01: Config hash recorded at experiment start** **[MUST]**
@@ -689,6 +759,13 @@ April 2026
   When the audit log is inspected
   Then a `resume` event contains the config hash
   And if the config was modified between pause and resume, the hash differs from the start hash
+  [Requirement: AU-2]
+
+**TC-AU-2-03: Config hash is deterministic** **[MUST]** `[PROPERTY]`
+  Property: For all valid experiment config files,
+    SHA-256(config_bytes) produces the same hash on every invocation
+  Counterexample strategy: configs with unicode characters, trailing whitespace,
+    different line endings (LF vs CRLF), empty optional fields
   [Requirement: AU-2]
 
 ### AU-3: Blindness Verification
@@ -721,13 +798,21 @@ April 2026
   Then... (Note: the prompt hash covers the prompt sent, not the response. The artefact file contains the response. Prompt verification requires storing or reconstructing the prompt. The hash proves the exact prompt was sent.)
   [Requirement: AU-5]
 
+**TC-AU-5-02: Prompt hash is deterministic** **[SHOULD]** `[PROPERTY]`
+  Property: For all valid prompt strings,
+    SHA-256(prompt_bytes) produces the same hash on every invocation
+    and different prompts produce different hashes
+  Counterexample strategy: prompts with unicode, empty prompts,
+    prompts differing by a single character, very long prompts (100k chars)
+  [Requirement: AU-5]
+
 ---
 
 ## Traceability Matrix
 
 | Requirement | Test Cases | Coverage |
 |-------------|------------|----------|
-| ED-1 | TC-ED-1-01, TC-ED-1-02, TC-ED-1-03 | Covered |
+| ED-1 | TC-ED-1-01, TC-ED-1-02, TC-ED-1-03, TC-ED-1-04 | Covered |
 | ED-2 | TC-ED-2-01, TC-ED-2-02, TC-ED-2-03 | Covered |
 | ED-3 | TC-ED-3-01, TC-ED-3-02 | Covered |
 | ED-4 | TC-ED-4-01, TC-ED-4-02 | Covered |
@@ -735,15 +820,15 @@ April 2026
 | ED-6 | TC-ED-6-01 | Covered |
 | ED-7 | TC-ED-7-01, TC-ED-7-02, TC-ED-7-03 | Covered |
 | LP-1 | TC-LP-1-01, TC-LP-1-02, TC-LP-1-03 | Covered |
-| LP-2 | TC-LP-2-01, TC-LP-2-02 | Covered |
+| LP-2 | TC-LP-2-01, TC-LP-2-02, TC-LP-2-03 | Covered |
 | LP-3 | TC-LP-3-01 | Covered |
 | LP-4 | N/A — architecture constraint (acknowledged) | Acknowledged |
 | EP-1 | TC-EP-1-01, TC-EP-1-02, TC-EP-1-03, TC-EP-1-04 | Covered |
 | EP-2 | TC-EP-2-01 | Covered |
 | EP-3 | TC-EP-3-01 | Covered |
-| EP-4 | TC-EP-4-01, TC-EP-4-02 | Covered |
-| EP-5 | TC-EP-5-01, TC-EP-5-02 | Covered |
-| EP-6 | TC-EP-6-01, TC-EP-6-02 | Covered |
+| EP-4 | TC-EP-4-01, TC-EP-4-02, TC-EP-4-03 | Covered |
+| EP-5 | TC-EP-5-01, TC-EP-5-02, TC-EP-5-03 | Covered |
+| EP-6 | TC-EP-6-01, TC-EP-6-02, TC-EP-6-03 | Covered |
 | EP-7 | TC-EP-7-01, TC-EP-7-02 | Covered |
 | EP-8 | TC-EP-8-01, -02, -03, -04, -05, -06, -07, -08, -09, -10 | Covered |
 | EP-9 | TC-EP-9-01, TC-EP-9-02 | Covered |
@@ -752,32 +837,42 @@ April 2026
 | EP-12 | TC-EP-12-01, TC-EP-12-02, TC-EP-12-03 | Covered |
 | EP-13 | TC-EP-13-01 | Covered |
 | EP-14 | TC-EP-14-01, TC-EP-14-02 | Covered |
-| CM-1 | TC-CM-1-01, TC-CM-1-02, TC-CM-1-03 | Covered |
+| CM-1 | TC-CM-1-01, TC-CM-1-02, TC-CM-1-03, TC-CM-1-04 | Covered |
 | CM-2 | TC-CM-2-01, TC-CM-2-02 | Covered |
 | CM-3 | TC-CM-3-01 | Covered |
 | CM-4 | TC-CM-4-01 | Covered |
 | DO-1 | TC-DO-1-01, TC-DO-1-02 | Covered |
-| DO-2 | TC-DO-2-01, TC-DO-2-02 | Covered |
+| DO-2 | TC-DO-2-01, TC-DO-2-02, TC-DO-2-03 | Covered |
 | DO-3 | TC-DO-3-01, TC-DO-3-02 | Covered |
 | DO-4 | TC-DO-4-01, TC-DO-4-02 | Covered |
 | DO-5 | TC-DO-5-01 | Covered |
-| AU-1 | TC-AU-1-01, -02, -03 | Covered |
-| AU-2 | TC-AU-2-01, -02 | Covered |
+| AU-1 | TC-AU-1-01, -02, -03, -04 | Covered |
+| AU-2 | TC-AU-2-01, -02, -03 | Covered |
 | AU-3 | TC-AU-3-01 | Covered |
 | AU-4 | TC-AU-4-01, -02 | Covered |
-| AU-5 | TC-AU-5-01 | Covered |
+| AU-5 | TC-AU-5-01, -02 | Covered |
 
 ---
 
 ## Test Summary
 
 - **38 requirements** assessed. **37 covered** by test cases. **1 acknowledged** as architecture constraint (LP-4).
-- **87 test cases** generated: 61 Must, 22 Should, 4 Could.
+- **97 test cases** generated: 70 Must, 23 Should, 4 Could.
 - **Techniques applied:**
   - Use case testing: ED-1, ED-2, ED-3, EP-1, EP-2, EP-3, LP-1, DO-1 through DO-5
   - Equivalence class partitioning: LP-1 (3 providers), LP-2 (key states), EP-12 (prompt configurations)
   - Decision table testing: ED-5 (provider override combinations), EP-10/EP-11 (retry outcomes)
   - Boundary value analysis: CM-1 (budget thresholds), EP-7 (concurrency limits)
   - State transition testing: EP-8 (pause/resume/stop state machine — 10 test cases after deepening)
-- **Risk notes:** EP-8 (pause/resume/stop) is the highest-risk area — 10 test cases covering the full state machine including edge cases (pause during retry, resume after budget pause, double-pause, error-triggered resume). CM-1 budget enforcement with streaming (TC-CM-1-02) is novel behaviour requiring careful testing.
+  - Property-based testing (MacIver): EP-6 (shuffle preservation), EP-4/DO-1 (extract data preservation), DO-2 (mapping bijection), CM-1/CM-2 (cost additivity), AU-2 (config hash idempotency), AU-5 (prompt hash idempotency)
+  - Security testing (OWASP): ED-1 (YAML deserialization), LP-2/AU-1 (credential exposure in logs/output), EP-5 (file path information leakage)
+- **Risk notes:** EP-8 (pause/resume/stop) is the highest-risk area — 10 test cases covering the full state machine including edge cases (pause during retry, resume after budget pause, double-pause, error-triggered resume). CM-1 budget enforcement with streaming (TC-CM-1-02) is novel behaviour requiring careful testing. YAML deserialization (TC-ED-1-04) is a critical security gate — PyYAML `yaml.load()` without `Loader=SafeLoader` enables arbitrary code execution.
 - **Acknowledged gaps:** LP-4 extensibility is not testable at the acceptance level. It should be verified through code review during implementation.
+
+---
+
+## Changelog
+
+| Date | Change | Reason |
+|------|--------|--------|
+| 2026-04-05 | Added 10 test cases: 6 property-based (MacIver) and 4 security (OWASP). Updated expert panel, overview, traceability matrix, and summary. Total: 87 → 97. | Methodology added MacIver and OWASP experts after initial test case generation. Backfilled to close coverage gaps for data preservation invariants, hash idempotency, cost additivity, YAML deserialization safety, credential exposure, and information leakage. |
