@@ -40,6 +40,12 @@ class GoogleProvider:
             raise ProviderError(str(e), provider="google", retryable=True) from e
         except httpx.HTTPError as e:
             raise ProviderError(str(e), provider="google", retryable=True) from e
+        except (TimeoutError, ConnectionError) as e:
+            # google-genai does not normalise transport errors. With the aiohttp
+            # transport a timeout surfaces as a bare asyncio.TimeoutError and a
+            # dropped connection as a ConnectionError — neither is an httpx
+            # error. Treat both as retryable.
+            raise ProviderError(str(e), provider="google", retryable=True) from e
 
         input_tokens = response.usage_metadata.prompt_token_count or 0
         output_tokens = response.usage_metadata.candidates_token_count or 0

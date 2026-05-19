@@ -260,6 +260,52 @@ async def test_dispatch_provider_error_recorded():
 
 
 @pytest.mark.asyncio
+async def test_dispatch_unexpected_error_is_recorded_not_fatal():
+    """An unexpected (non-ProviderError) exception in one item is recorded via
+    on_error and does not abort the run — the other items still complete.
+
+    Without this safety net a single uncaught exception escapes the TaskGroup
+    and crashes the whole phase (e.g. a transport TimeoutError leaking from a
+    provider). One bad item must not destroy a long batch run.
+    """
+    from assay.engine.dispatcher import dispatch_items
+
+    completed: list[str] = []
+    errors: list[tuple[str, str]] = []
+
+    async def process_fn(item_id: str, provider):
+        if item_id == "item-02":
+            raise TimeoutError("transport blew up")
+        return _make_result()
+
+    async def on_complete(item_id: str, result: GenerateResult):
+        completed.append(item_id)
+
+    async def on_error(item_id: str, error: Exception):
+        errors.append((item_id, type(error).__name__))
+
+    items = [("item-01", "test"), ("item-02", "test"), ("item-03", "test")]
+    providers = {"test": AsyncMock()}
+    cost_tracker = CostTracker()
+
+    info = await dispatch_items(
+        items=items,
+        providers=providers,
+        concurrency={"test": 5},
+        process_fn=process_fn,
+        on_complete=on_complete,
+        cost_tracker=cost_tracker,
+        max_retries=3,
+        on_error=on_error,
+    )
+
+    assert sorted(completed) == ["item-01", "item-03"]
+    assert errors == [("item-02", "TimeoutError")]
+    assert info.completed == 2
+    assert info.failed == 1
+
+
+@pytest.mark.asyncio
 async def test_dispatch_returns_info():
     """dispatch_items returns DispatchInfo with counts."""
     from assay.engine.dispatcher import dispatch_items

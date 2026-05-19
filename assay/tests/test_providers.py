@@ -378,6 +378,53 @@ async def test_google_generate_client_error_not_retryable():
     assert exc_info.value.retryable is False
 
 
+@pytest.mark.asyncio
+async def test_google_generate_timeout_is_retryable():
+    """A transport-level timeout is wrapped as a retryable ProviderError.
+
+    The google-genai SDK does not normalise transport errors: with the aiohttp
+    transport a request timeout surfaces as a bare asyncio.TimeoutError (the
+    builtin TimeoutError), not an httpx error. It must not escape uncaught.
+    """
+    from assay.providers.google import GoogleProvider
+
+    client = MagicMock()
+    client.aio.models.generate_content = AsyncMock(side_effect=TimeoutError("timed out"))
+
+    provider = GoogleProvider(client=client)
+    with pytest.raises(ProviderError) as exc_info:
+        await provider.generate(
+            model="gemini-2.0-flash",
+            system_prompt=None,
+            user_prompt="test",
+        )
+
+    assert exc_info.value.provider == "google"
+    assert exc_info.value.retryable is True
+
+
+@pytest.mark.asyncio
+async def test_google_generate_connection_error_is_retryable():
+    """A transport-level connection drop is wrapped as a retryable ProviderError."""
+    from assay.providers.google import GoogleProvider
+
+    client = MagicMock()
+    client.aio.models.generate_content = AsyncMock(
+        side_effect=ConnectionError("connection reset")
+    )
+
+    provider = GoogleProvider(client=client)
+    with pytest.raises(ProviderError) as exc_info:
+        await provider.generate(
+            model="gemini-2.0-flash",
+            system_prompt=None,
+            user_prompt="test",
+        )
+
+    assert exc_info.value.provider == "google"
+    assert exc_info.value.retryable is True
+
+
 # --- Streaming tests ---
 
 

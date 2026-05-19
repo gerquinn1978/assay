@@ -112,6 +112,17 @@ async def dispatch_items(
                     await on_error(item_id, e)
                 logger.warning("%s: failed — %s", item_id, e)
                 return
+            except Exception as e:  # noqa: BLE001
+                # Safety net: an unexpected exception (e.g. a transport error a
+                # provider failed to wrap) must be recorded as a single failed
+                # item, not allowed to escape the TaskGroup and abort the whole
+                # run. asyncio.CancelledError is a BaseException, not Exception,
+                # so cooperative cancellation still propagates correctly.
+                info.failed += 1
+                if on_error:
+                    await on_error(item_id, e)
+                logger.error("%s: unexpected error — %s", item_id, e)
+                return
 
             # Record cost atomically, then persist artefact and state
             try:
