@@ -53,7 +53,7 @@ TABLE_15_1_NP = {"anthropic": 1.67, "google": 1.11, "openai": 1.57}
 
 # Whitepaper within-model alpha values (for staleness validation)
 WP_ALPHA_B = {"anthropic": 0.99, "google": 0.75, "openai": 0.98}
-WP_ALPHA_A = {"anthropic": 0.95, "google": 0.38, "openai": 0.76}
+WP_ALPHA_A = {"anthropic": 0.95, "google": 0.40, "openai": 0.76}
 
 # ----------------------------------------------------------------------------
 # Loading
@@ -84,11 +84,20 @@ def deanon_map(results_dir):
     return {anon: true for true, anon in sm.items()}
 
 
-def load_scores(results_dir, condition):
+def load_scores(results_dir, condition, reblind_substitute=True):
     """condition 'B' -> grounded-review-scores.csv, 'A' -> ungrounded-review-scores.csv.
     Returns raw rows dataframe with a 'group' column (G1/G2/G3)."""
     fname = "grounded-review-scores.csv" if condition == "B" else "ungrounded-review-scores.csv"
     df = pd.read_csv(os.path.join(results_dir, fname))
+    # Review A only: where the run carries a re-blind pass (Gemini's same-model run, Appendix D
+    # section D.5), its scores replace the first-pass scores of the flagged artefacts. Those
+    # first-pass reviews saw dashboards that still named the cited experts; the re-blind pass
+    # scored the same dashboards after the names were stripped. Every Review B score, and every
+    # other run, was made on stripped dashboards, so no other substitution is needed.
+    reblind = os.path.join(results_dir, "reblind-review-scores.csv")
+    if reblind_substitute and condition == "A" and os.path.exists(reblind):
+        rb = pd.read_csv(reblind)
+        df = pd.concat([df[~df["artefact"].isin(rb["artefact"])], rb], ignore_index=True)
     gm = pd.read_csv(os.path.join(results_dir, "group-mapping.csv"))
     gm = gm.rename(columns={"anonymised_id": "artefact"})
     gm["group"] = gm["group"].map(GROUP_MAP)

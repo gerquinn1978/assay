@@ -61,7 +61,7 @@ Reviewer's 3 instances are the raters; each dashboard the reviewer scored is a u
 | Reviewer model | Exp B pooled | Exp B self-only | Whitepaper B | self-only matches WP | Exp A pooled | Exp A self-only | Whitepaper A | self-only matches WP |
 |---|---|---|---|---|---|---|---|---|
 | Claude | 0.99 | 0.99 | 0.99 | yes | 0.97 | 0.95 | 0.95 | yes |
-| Gemini | 0.84 | 0.75 | 0.75 | yes | 0.35 | 0.38 | 0.38 | yes |
+| Gemini | 0.84 | 0.75 | 0.75 | yes | 0.36 | 0.40 | 0.40 | yes |
 | GPT-5.4 | 0.97 | 0.98 | 0.98 | yes | 0.90 | 0.76 | 0.76 | yes |
 
 **Finding — whitepaper is NOT stale, it is self-review-scoped.** The self-review-only column reproduces every whitepaper within-model alpha to 2dp (Exp B 0.99/0.75/0.98, Exp A 0.95/0.38/0.76), validating the implementation. The pooled scope differs because it adds the cross-review dashboards each model also scored; for Gemini and GPT-5.4 that raises alpha (more between-dashboard variance relative to the constant instance disagreement).
@@ -103,7 +103,7 @@ ICC(2,1) is the two-way random-effects, single-rater, absolute-agreement coeffic
 | Claude | Gemini | -0.36 | [-0.58, -0.14] | 0.002 | -0.12 | [-0.28, 0.05] | 0.151 | k (G2<G1, p<.05) |
 | Claude | GPT-5.4 | -0.43 | [-0.60, -0.26] | 0.000 | -0.01 | [-0.15, 0.14] | 0.927 | k (G2<G1, p<.05) |
 | Gemini | Claude | -0.21 | [-0.39, -0.03] | 0.026 | +0.13 | [-0.05, 0.30] | 0.148 | k (G2<G1, p<.05) |
-| Gemini | Gemini | -0.13 | [-0.34, 0.09] | 0.240 | -0.12 | [-0.33, 0.10] | 0.273 | m (no pair differs) |
+| Gemini | Gemini | -0.13 | [-0.35, 0.10] | 0.272 | -0.16 | [-0.36, 0.04] | 0.117 | m (no pair differs) |
 | Gemini | GPT-5.4 | -0.39 | [-0.59, -0.19] | 0.000 | -0.20 | [-0.38, -0.02] | 0.031 | k (G2<G1, p<.05) |
 | GPT-5.4 | Claude | -0.06 | [-0.23, 0.11] | 0.490 | +0.38 | [0.24, 0.52] | 0.000 | j (other) |
 | GPT-5.4 | Gemini | -0.10 | [-0.36, 0.15] | 0.421 | +0.29 | [0.10, 0.47] | 0.003 | j (other) |
