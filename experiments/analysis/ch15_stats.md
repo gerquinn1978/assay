@@ -2,7 +2,7 @@
 
 Generated deterministically by `ch15_stats.py`. All per-dashboard scores are the mean of the 3 reviewer instances; n=20 dashboards per group. Tests are Welch's two-sided t on per-dashboard means, **uncorrected**; Cohen's d = mean difference / pooled SD.
 
-## GATE — reproduce Figure 15.2 and Table 15.1
+## GATE — reproduce Figure 15.2, Table 15.1, and the Doumont ladder figures
 
 ### Figure 15.2 — Review B pairing means (per producer×reviewer×group)
 
@@ -46,6 +46,26 @@ Generated deterministically by `ch15_stats.py`. All per-dashboard scores are the
 
 Recomputed column shown to 3dp; PASS = agreement to 2dp within ±0.005 (an asterisk marks an exact-half display boundary, e.g. GPT→GPT G1 = 6.595 shown as 6.59 in the figure; numpy rounds the same value to 6.60).
 
+### Doumont ladder — Table 3.1 and section 15.7 (re-blind substituted)
+
+| Rubric | Dimension | Group | Recomputed | Published | Match |
+|---|---|---|---|---|---|
+| B | message_driven_structure | ungrounded | 5.583 | 5.58 | PASS |
+| B | message_driven_structure | panel-minus-doumont | 5.400 | 5.40 | PASS |
+| B | message_driven_structure | doumont-name | 5.317 | 5.32 | PASS |
+| B | message_driven_structure | doumont-name-gloss | 8.267 | 8.27 | PASS |
+| B | message_driven_structure | doumont-name-principles | 9.950 | 9.95 | PASS |
+| B | overall | ungrounded | 8.291 | 8.29 | PASS |
+| B | overall | doumont-name-principles | 9.066 | 9.07 | PASS |
+| A | overall | ungrounded | 8.361 | 8.36 | PASS |
+| A | overall | doumont-name-principles | 8.098 | 8.10 | PASS |
+| B | completeness | ungrounded | 8.333 | 8.33 | PASS |
+| B | completeness | doumont-name-principles | 7.367 | 7.37 | PASS |
+| A | completeness | ungrounded | 7.350 | 7.35 | PASS |
+| A | completeness | doumont-name-principles | 5.617 | 5.62 | PASS |
+| B | message_driven_structure step from panel-minus-doumont | doumont-name | -0.083 | -0.08 | PASS |
+| B | message_driven_structure step from panel-minus-doumont | doumont-name-gloss | +2.867 | +2.87 | PASS |
+
 **GATE RESULT: PASS**
 
 ## 1. Interval band (95% half-width = 2.093 × SE, SE = SD/√20)
@@ -64,7 +84,7 @@ Reviewer's 3 instances are the raters; each dashboard the reviewer scored is a u
 | Gemini | 0.84 | 0.75 | 0.75 | yes | 0.36 | 0.40 | 0.40 | yes |
 | GPT-5.4 | 0.97 | 0.98 | 0.98 | yes | 0.90 | 0.76 | 0.76 | yes |
 
-**Finding — whitepaper is NOT stale, it is self-review-scoped.** The self-review-only column reproduces every whitepaper within-model alpha to 2dp (Exp B 0.99/0.75/0.98, Exp A 0.95/0.38/0.76), validating the implementation. The pooled scope differs because it adds the cross-review dashboards each model also scored; for Gemini and GPT-5.4 that raises alpha (more between-dashboard variance relative to the constant instance disagreement).
+**Finding — whitepaper is NOT stale, it is self-review-scoped.** The self-review-only column reproduces every whitepaper within-model alpha to 2dp (Exp B 0.99/0.75/0.98, Exp A 0.95/0.40/0.76), validating the implementation. The pooled scope differs because it adds the cross-review dashboards each model also scored; for Gemini and GPT-5.4 that raises alpha (more between-dashboard variance relative to the constant instance disagreement).
 
 **Reader-units — mean absolute pairwise difference among the 3 instance scores (Review B), with ICC(2,1) on the same units (instances as raters, dashboards as targets):**
 

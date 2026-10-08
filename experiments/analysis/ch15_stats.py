@@ -51,6 +51,31 @@ FIG_15_2 = {
 # Table 15.1 target deltas (names&principles arm, G3-G1, self-review)
 TABLE_15_1_NP = {"anthropic": 1.67, "google": 1.11, "openai": 1.57}
 
+# Doumont ladder (Gemini only): Ch.3 Table 3.1 and the ladder figures quoted in Ch.15 section 15.7,
+# all computed with the ladder's re-blind scores substituted (Appendix D section D.9).
+LADDER_GROUPS = ["ungrounded", "panel-minus-doumont", "doumont-name",
+                 "doumont-name-gloss", "doumont-name-principles"]
+# (rubric, dimension, group) -> published value
+LADDER_TARGETS = {
+    # Table 3.1: message-driven structure, Review B
+    ("B", "message_driven_structure", "ungrounded"): 5.58,
+    ("B", "message_driven_structure", "panel-minus-doumont"): 5.40,
+    ("B", "message_driven_structure", "doumont-name"): 5.32,
+    ("B", "message_driven_structure", "doumont-name-gloss"): 8.27,
+    ("B", "message_driven_structure", "doumont-name-principles"): 9.95,
+    # Section 15.7: overall and completeness, no experts vs the most specific prompt
+    ("B", "overall", "ungrounded"): 8.29,
+    ("B", "overall", "doumont-name-principles"): 9.07,
+    ("A", "overall", "ungrounded"): 8.36,
+    ("A", "overall", "doumont-name-principles"): 8.10,
+    ("B", "completeness", "ungrounded"): 8.33,
+    ("B", "completeness", "doumont-name-principles"): 7.37,
+    ("A", "completeness", "ungrounded"): 7.35,
+    ("A", "completeness", "doumont-name-principles"): 5.62,
+}
+# Section 15.7 / Ch.3 steps on message-driven structure, measured from panel-minus-doumont
+LADDER_STEPS = {"doumont-name": -0.08, "doumont-name-gloss": 2.87}
+
 # Whitepaper within-model alpha values (for staleness validation)
 WP_ALPHA_B = {"anthropic": 0.99, "google": 0.75, "openai": 0.98}
 WP_ALPHA_A = {"anthropic": 0.95, "google": 0.40, "openai": 0.76}
@@ -84,23 +109,27 @@ def deanon_map(results_dir):
     return {anon: true for true, anon in sm.items()}
 
 
-def load_scores(results_dir, condition, reblind_substitute=True):
+def load_scores(results_dir, condition, reblind_substitute=True, group_map=GROUP_MAP):
     """condition 'B' -> grounded-review-scores.csv, 'A' -> ungrounded-review-scores.csv.
-    Returns raw rows dataframe with a 'group' column (G1/G2/G3)."""
+    Returns raw rows dataframe with a 'group' column (G1/G2/G3 via group_map; pass
+    group_map=None to keep the run's own group names)."""
     fname = "grounded-review-scores.csv" if condition == "B" else "ungrounded-review-scores.csv"
     df = pd.read_csv(os.path.join(results_dir, fname))
-    # Review A only: where the run carries a re-blind pass (Gemini's same-model run, Appendix D
-    # section D.5), its scores replace the first-pass scores of the flagged artefacts. Those
-    # first-pass reviews saw dashboards that still named the cited experts; the re-blind pass
-    # scored the same dashboards after the names were stripped. Every Review B score, and every
-    # other run, was made on stripped dashboards, so no other substitution is needed.
-    reblind = os.path.join(results_dir, "reblind-review-scores.csv")
-    if reblind_substitute and condition == "A" and os.path.exists(reblind):
+    # Where a run carries a re-blind pass, its scores replace the first-pass scores of the
+    # flagged artefacts, whose first-pass reviews saw dashboards that still named a cited
+    # expert. Gemini's same-model dose run re-scored 22 dashboards under Review A
+    # (reblind-review-scores.csv; Appendix D section D.5); the Doumont ladder re-scored three
+    # under both rubrics (reblind-review-scores.csv and reblind-grounded-review-scores.csv;
+    # section D.9). Every other run was reviewed on stripped dashboards.
+    rb_name = "reblind-grounded-review-scores.csv" if condition == "B" else "reblind-review-scores.csv"
+    reblind = os.path.join(results_dir, rb_name)
+    if reblind_substitute and os.path.exists(reblind):
         rb = pd.read_csv(reblind)
         df = pd.concat([df[~df["artefact"].isin(rb["artefact"])], rb], ignore_index=True)
     gm = pd.read_csv(os.path.join(results_dir, "group-mapping.csv"))
     gm = gm.rename(columns={"anonymised_id": "artefact"})
-    gm["group"] = gm["group"].map(GROUP_MAP)
+    if group_map is not None:
+        gm["group"] = gm["group"].map(group_map)
     df = df.merge(gm[["artefact", "group"]], on="artefact", how="left")
     return df
 
@@ -255,7 +284,7 @@ def main():
     w()
 
     # ---------------- GATE ----------------
-    w("## GATE — reproduce Figure 15.2 and Table 15.1")
+    w("## GATE — reproduce Figure 15.2, Table 15.1, and the Doumont ladder figures")
     w()
     gate_pass = True
     w("### Figure 15.2 — Review B pairing means (per producer×reviewer×group)")
@@ -299,6 +328,27 @@ def main():
     w("Recomputed column shown to 3dp; PASS = agreement to 2dp within ±0.005 (an asterisk "
       "marks an exact-half display boundary, e.g. GPT→GPT G1 = 6.595 shown as 6.59 in the "
       "figure; numpy rounds the same value to 6.60).")
+    w()
+    w("### Doumont ladder — Table 3.1 and section 15.7 (re-blind substituted)")
+    w()
+    w("| Rubric | Dimension | Group | Recomputed | Published | Match |")
+    w("|---|---|---|---|---|---|")
+    ladder = os.path.join(_find_dir("dashboard-doumont-isolation-google-*"), "results")
+    lad = {c: load_scores(ladder, c, group_map=None) for c in ("A", "B")}
+    for (cond, dim, grp), targ in LADDER_TARGETS.items():
+        df_ = lad[cond]
+        assert df_.loc[df_.group == grp].shape[0] == 60, (cond, grp)
+        m = df_.loc[df_.group == grp, dim].mean()
+        ok = abs(m - targ) <= GATE_TOL
+        gate_pass &= ok
+        w(f"| {cond} | {dim} | {grp} | {m:.3f} | {targ:.2f} | {'PASS' if ok else 'FAIL'} |")
+    mds = {g: lad["B"].loc[lad["B"].group == g, "message_driven_structure"].mean() for g in LADDER_GROUPS}
+    for grp, targ in LADDER_STEPS.items():
+        step = mds[grp] - mds["panel-minus-doumont"]
+        ok = abs(step - targ) <= GATE_TOL
+        gate_pass &= ok
+        w(f"| B | message_driven_structure step from panel-minus-doumont | {grp} | {step:+.3f} | "
+          f"{targ:+.2f} | {'PASS' if ok else 'FAIL'} |")
     w()
     w(f"**GATE RESULT: {'PASS' if gate_pass else 'FAIL'}**")
     w()
@@ -349,9 +399,10 @@ def main():
           f"{'yes' if mB else 'NO'} | {aA:.2f} | {aAs:.2f} | {WP_ALPHA_A[reviewer]:.2f} | "
           f"{'yes' if mA else 'NO'} |")
     w()
+    fmt = lambda d: "/".join(f"{d[r]:.2f}" for r in ("anthropic", "google", "openai"))
     w("**Finding — whitepaper is NOT stale, it is self-review-scoped.** The self-review-only "
-      "column reproduces every whitepaper within-model alpha to 2dp (Exp B 0.99/0.75/0.98, "
-      "Exp A 0.95/0.38/0.76), validating the implementation. The pooled scope differs "
+      f"column reproduces every whitepaper within-model alpha to 2dp (Exp B {fmt(WP_ALPHA_B)}, "
+      f"Exp A {fmt(WP_ALPHA_A)}), validating the implementation. The pooled scope differs "
       "because it adds the cross-review dashboards each model also scored; for Gemini and "
       "GPT-5.4 that raises alpha (more between-dashboard variance relative to the constant "
       "instance disagreement).")

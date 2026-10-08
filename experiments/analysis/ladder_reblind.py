@@ -32,8 +32,10 @@ GROUPS = [
     "doumont-name-principles",
 ]
 
-# Values as currently published (Ch.3 Table 3.1, Ch.15 §15.7). The original
-# computation must reproduce these to two decimals before anything else is trusted.
+# Values as published before the re-blind (Ch.3 Table 3.1, Ch.15 §15.7, as of
+# 2026-10-07). The original computation must reproduce these to two decimals before
+# anything else is trusted. The book's current, re-blind-substituted figures are gated
+# by ch15_stats.py (LADDER_TARGETS).
 PUBLISHED = {
     ("B", "message_driven_structure"): [5.58, 5.40, 5.32, 8.27, 9.95],
     ("B", "overall"): {"ungrounded": 8.29, "doumont-name-principles": 9.07},
