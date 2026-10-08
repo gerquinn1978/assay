@@ -72,11 +72,14 @@ class GoogleProvider:
         output_tokens = 0
 
         try:
-            async for chunk in self._client.aio.models.generate_content_stream(
+            # generate_content_stream is a coroutine function: await it to get
+            # the async iterator, then iterate.
+            stream = await self._client.aio.models.generate_content_stream(
                 model=model,
                 contents=user_prompt,
                 config=config,
-            ):
+            )
+            async for chunk in stream:
                 if chunk.text:
                     yield StreamChunk(
                         content=chunk.text,

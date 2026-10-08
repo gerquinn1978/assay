@@ -490,9 +490,13 @@ async def test_google_generate_stream_success(mock_google_response):
     chunk2.usage_metadata.prompt_token_count = 50
     chunk2.usage_metadata.candidates_token_count = 20
 
-    async def fake_stream(*args, **kwargs):
+    # Real shape: a coroutine function whose result is an async iterator.
+    async def chunks_iter():
         for c in [chunk1, chunk2]:
             yield c
+
+    async def fake_stream(*args, **kwargs):
+        return chunks_iter()
 
     client = MagicMock()
     client.aio.models.generate_content_stream = fake_stream
@@ -549,9 +553,9 @@ async def test_google_generate_stream_server_error():
     from assay.providers.google import GoogleProvider
     from google.genai import errors as genai_errors
 
+    # Real shape: the coroutine raises before returning an iterator.
     async def failing_stream(*args, **kwargs):
         raise genai_errors.ServerError(500, {"error": "Internal"})
-        yield  # make it a generator  # noqa: E501
 
     client = MagicMock()
     client.aio.models.generate_content_stream = failing_stream
@@ -567,3 +571,17 @@ async def test_google_generate_stream_server_error():
 
     assert exc_info.value.provider == "google"
     assert exc_info.value.retryable is True
+
+
+def test_google_stream_double_matches_real_sdk_shape():
+    """Contract: the SDK's generate_content_stream is a coroutine function.
+
+    The adapter awaits it before iterating, and the doubles above are written
+    in that shape. This test checks the belief against the installed SDK
+    itself, so a double written from a wrong belief cannot pass unnoticed.
+    """
+    import inspect
+
+    from google.genai.models import AsyncModels
+
+    assert inspect.iscoroutinefunction(AsyncModels.generate_content_stream)
