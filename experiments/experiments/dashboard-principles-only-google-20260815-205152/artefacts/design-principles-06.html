@@ -1,0 +1,671 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Market Risk Dashboard</title>
+<style>
+    :root {
+        --bg: #ffffff;
+        --text-main: #111111;
+        --text-muted: #555555;
+        --line-heavy: #000000;
+        --line-light: #dddddd;
+        --zebra: #f7f7f7;
+        --alert-red: #c00000;
+        --alert-amber: #e07000;
+        --bar-neutral: #5c7080;
+    }
+    
+    html, body {
+        margin: 0;
+        padding: 0;
+        width: 100vw;
+        height: 100vh;
+        overflow: hidden;
+        background-color: var(--bg);
+        color: var(--text-main);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        font-size: 11px;
+        box-sizing: border-box;
+    }
+    
+    * {
+        box-sizing: inherit;
+    }
+
+    .dashboard {
+        display: grid;
+        grid-template-columns: 1.2fr 1fr 1fr;
+        grid-template-rows: auto 1fr 1fr;
+        gap: 20px;
+        padding: 15px 20px;
+        height: 100%;
+    }
+
+    
+    h1 {
+        font-size: 16px;
+        font-weight: 600;
+        margin: 0;
+        letter-spacing: -0.5px;
+    }
+    h2 {
+        font-size: 12px;
+        font-weight: 600;
+        margin: 0 0 8px 0;
+        text-transform: uppercase;
+        color: var(--text-muted);
+        letter-spacing: 0.5px;
+    }
+    .val {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 11.5px;
+    }
+    .text-left { text-align: left; }
+    .text-right { text-align: right; }
+    .text-center { text-align: center; }
+    
+    .red { color: var(--alert-red); font-weight: bold; }
+    .amber { color: var(--alert-amber); font-weight: bold; }
+    .muted { color: var(--text-muted); }
+
+    
+    .header {
+        grid-column: 1 / -1;
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-end;
+        border-bottom: 2px solid var(--line-heavy);
+        padding-bottom: 8px;
+    }
+    .header-summary {
+        display: flex;
+        gap: 30px;
+        font-size: 12.5px;
+    }
+    .summary-item strong {
+        font-size: 14px;
+        margin-left: 5px;
+    }
+
+    .panel {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+    }
+
+    
+    table {
+        width: 100%;
+        border-collapse: collapse;
+        border-top: 1.5px solid var(--line-heavy);
+        border-bottom: 1.5px solid var(--line-heavy);
+        table-layout: fixed;
+    }
+    th {
+        font-weight: normal;
+        color: var(--text-muted);
+        border-bottom: 1px solid var(--line-heavy);
+        padding: 4px 2px;
+        vertical-align: bottom;
+    }
+    td {
+        padding: 4px 2px;
+        border-bottom: 1px solid transparent; 
+    }
+    tr.zebra td {
+        background-color: var(--zebra);
+        border-bottom: 1px solid var(--bg);
+    }
+    tr.total td {
+        border-top: 1px solid var(--line-heavy);
+        font-weight: bold;
+    }
+
+    
+    .bullet-wrap {
+        display: flex;
+        align-items: center;
+        width: 100%;
+        height: 100%;
+    }
+    .bullet-bg {
+        width: 80px; 
+        height: 12px;
+        background-color: #ebebeb;
+        position: relative;
+    }
+    .bullet-actual {
+        height: 100%;
+        background-color: var(--bar-neutral);
+        position: absolute;
+        left: 0;
+        top: 0;
+    }
+    .bullet-actual.red-bg { background-color: var(--alert-red); }
+    .bullet-actual.amber-bg { background-color: var(--alert-amber); }
+    .bullet-limit {
+        width: 2px;
+        height: 14px;
+        background-color: var(--line-heavy);
+        position: absolute;
+        top: -1px;
+        
+    }
+    .bullet-label {
+        width: 30px;
+        text-align: right;
+        margin-left: 5px;
+        font-size: 10px;
+    }
+
+    
+    .hbar-container {
+        width: 100%;
+        height: 10px;
+    }
+    .hbar-fill {
+        height: 100%;
+        background-color: var(--bar-neutral);
+    }
+
+    
+    .sparkline {
+        width: 45px;
+        height: 14px;
+        display: inline-block;
+        vertical-align: middle;
+        margin-left: 5px;
+    }
+    
+    #ts-chart-container {
+        flex-grow: 1;
+        width: 100%;
+        position: relative;
+        margin-top: 5px;
+    }
+    #ts-canvas {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+    }
+
+    
+    #p-risk { grid-column: 1; grid-row: 2 / 4; }
+    #p-stress { grid-column: 2; grid-row: 2; }
+    #p-conc { grid-column: 2; grid-row: 3; display: flex; flex-direction: column; gap: 15px;}
+    #p-greeks { grid-column: 3; grid-row: 2; display: flex; flex-direction: column; gap: 15px; }
+    #p-ts { grid-column: 3; grid-row: 3; }
+
+</style>
+</head>
+<body>
+
+<div class="dashboard">
+
+    <div class="header">
+        <h1>Global Market Risk Desk</h1>
+        <div class="header-summary">
+            <div class="summary-item">Total Portfolio Value: <strong class="val">$2,430M</strong></div>
+            <div class="summary-item">Active Asset Classes: <strong>6</strong></div>
+            <div class="summary-item muted">Data as of: 24 Oct 2023, EOD</div>
+        </div>
+    </div>
+
+    
+    <div id="p-risk" class="panel">
+        <h2>Risk Metrics & Utilisation (USD Millions)</h2>
+        <table style="table-layout: auto;">
+            <thead>
+                <tr>
+                    <th class="text-left">Asset Class</th>
+                    <th class="text-right" title="Value at Risk (1-day 95%)">VaR 95</th>
+                    <th class="text-right" title="Value at Risk (1-day 99%)">VaR 99</th>
+                    <th class="text-right" title="Expected Shortfall (1-day 99%)">ES 99</th>
+                    <th class="text-left" style="padding-left:10px;">30d Trend</th>
+                    <th class="text-right" title="Limit (VaR 99)">Limit</th>
+                    <th class="text-left" style="padding-left:15px; width: 140px;">Utilisation</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td class="text-left">Equities</td>
+                    <td class="text-right val">12.5</td>
+                    <td class="text-right val">17.8</td>
+                    <td class="text-right val">21.2</td>
+                    <td class="text-left" style="padding-left:10px;"><canvas class="sparkline" data-pts="14,13,15,16,18,17,17.8"></canvas></td>
+                    <td class="text-right val">25.0</td>
+                    <td class="text-left" style="padding-left:15px;">
+                        <div class="bullet-wrap">
+                            <div class="bullet-bg"><div class="bullet-actual" style="width: 71.2%;"></div><div class="bullet-limit" style="left: 83.33%;"></div></div>
+                            <div class="bullet-label val">71%</div>
+                        </div>
+                    </td>
+                </tr>
+                <tr class="zebra">
+                    <td class="text-left">Fixed Income</td>
+                    <td class="text-right val">8.2</td>
+                    <td class="text-right val">11.5</td>
+                    <td class="text-right val">14.1</td>
+                    <td class="text-left" style="padding-left:10px;"><canvas class="sparkline" data-pts="10,11,10.5,12,11.5,11.5"></canvas></td>
+                    <td class="text-right val">20.0</td>
+                    <td class="text-left" style="padding-left:15px;">
+                        <div class="bullet-wrap">
+                            <div class="bullet-bg"><div class="bullet-actual" style="width: 57.5%;"></div><div class="bullet-limit" style="left: 83.33%;"></div></div>
+                            <div class="bullet-label val">57%</div>
+                        </div>
+                    </td>
+                </tr>
+                <tr>
+                    <td class="text-left">FX</td>
+                    <td class="text-right val">6.4</td>
+                    <td class="text-right val">9.1</td>
+                    <td class="text-right val">10.8</td>
+                    <td class="text-left" style="padding-left:10px;"><canvas class="sparkline" data-pts="8,8.5,7.5,8,9,9.1"></canvas></td>
+                    <td class="text-right val">15.0</td>
+                    <td class="text-left" style="padding-left:15px;">
+                        <div class="bullet-wrap">
+                            <div class="bullet-bg"><div class="bullet-actual" style="width: 60.6%;"></div><div class="bullet-limit" style="left: 83.33%;"></div></div>
+                            <div class="bullet-label val">60%</div>
+                        </div>
+                    </td>
+                </tr>
+                <tr class="zebra red">
+                    <td class="text-left">Credit</td>
+                    <td class="text-right val">10.1</td>
+                    <td class="text-right val">15.2</td>
+                    <td class="text-right val">18.5</td>
+                    <td class="text-left" style="padding-left:10px;"><canvas class="sparkline" data-pts="12,13,14,14.5,15,15.2"></canvas></td>
+                    <td class="text-right val">14.0</td>
+                    <td class="text-left" style="padding-left:15px;">
+                        <div class="bullet-wrap">
+                            
+                            <div class="bullet-bg"><div class="bullet-actual red-bg" style="width: 90.4%;"></div><div class="bullet-limit" style="left: 83.33%;"></div></div>
+                            <div class="bullet-label val red">108%</div>
+                        </div>
+                    </td>
+                </tr>
+                <tr class="amber">
+                    <td class="text-left">Commodities</td>
+                    <td class="text-right val">15.2</td>
+                    <td class="text-right val">22.8</td>
+                    <td class="text-right val">28.0</td>
+                    <td class="text-left" style="padding-left:10px;"><canvas class="sparkline" data-pts="18,19,21,20,22,22.8"></canvas></td>
+                    <td class="text-right val">24.0</td>
+                    <td class="text-left" style="padding-left:15px;">
+                        <div class="bullet-wrap">
+                            
+                            <div class="bullet-bg"><div class="bullet-actual amber-bg" style="width: 79.1%;"></div><div class="bullet-limit" style="left: 83.33%;"></div></div>
+                            <div class="bullet-label val amber">95%</div>
+                        </div>
+                    </td>
+                </tr>
+                <tr class="zebra">
+                    <td class="text-left">Rates</td>
+                    <td class="text-right val">3.1</td>
+                    <td class="text-right val">4.5</td>
+                    <td class="text-right val">5.6</td>
+                    <td class="text-left" style="padding-left:10px;"><canvas class="sparkline" data-pts="4,4.2,4.1,4.4,4.5,4.5"></canvas></td>
+                    <td class="text-right val">12.0</td>
+                    <td class="text-left" style="padding-left:15px;">
+                        <div class="bullet-wrap">
+                            <div class="bullet-bg"><div class="bullet-actual" style="width: 37.5%;"></div><div class="bullet-limit" style="left: 83.33%;"></div></div>
+                            <div class="bullet-label val">37%</div>
+                        </div>
+                    </td>
+                </tr>
+                <tr class="total">
+                    <td class="text-left">Total (Diversified)</td>
+                    <td class="text-right val">32.4</td>
+                    <td class="text-right val">45.6</td>
+                    <td class="text-right val">54.2</td>
+                    <td class="text-left" style="padding-left:10px;"><canvas class="sparkline" data-pts="38,39,41,43,45,45.6"></canvas></td>
+                    <td class="text-right val">60.0</td>
+                    <td class="text-left" style="padding-left:15px;">
+                        <div class="bullet-wrap">
+                            
+                            <div class="bullet-bg"><div class="bullet-actual" style="width: 63.3%;"></div><div class="bullet-limit" style="left: 83.33%;"></div></div>
+                            <div class="bullet-label val">76%</div>
+                        </div>
+                    </td>
+                </tr>
+            </tbody>
+        </table>
+        <div class="muted" style="font-size: 10px;">Note: Bullet limits represented at 83.3% of visual scale. Values exceeding 100% utilisation indicate limit breach.</div>
+    </div>
+
+    
+    <div id="p-stress" class="panel">
+        <h2>Stress Testing: Historical Scenarios (USD Millions)</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th class="text-left">Scenario</th>
+                    <th class="text-right">Eq</th>
+                    <th class="text-right">FI</th>
+                    <th class="text-right">FX</th>
+                    <th class="text-right">Cmdty</th>
+                    <th class="text-right">Cred</th>
+                    <th class="text-right">Total P&L</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td class="text-left">2008 Financial Crisis</td>
+                    <td class="text-right val">-145.0</td>
+                    <td class="text-right val">25.4</td>
+                    <td class="text-right val">-12.5</td>
+                    <td class="text-right val">-45.2</td>
+                    <td class="text-right val">-85.0</td>
+                    <td class="text-right val">-262.3</td>
+                </tr>
+                <tr class="zebra">
+                    <td class="text-left">2020 COVID Shock</td>
+                    <td class="text-right val">-110.2</td>
+                    <td class="text-right val">40.1</td>
+                    <td class="text-right val">18.0</td>
+                    <td class="text-right val">-65.8</td>
+                    <td class="text-right val">-42.5</td>
+                    <td class="text-right val">-160.4</td>
+                </tr>
+                <tr>
+                    <td class="text-left">2022 Rate Shock</td>
+                    <td class="text-right val">-85.5</td>
+                    <td class="text-right val">-105.0</td>
+                    <td class="text-right val">-8.2</td>
+                    <td class="text-right val">22.0</td>
+                    <td class="text-right val">-35.4</td>
+                    <td class="text-right val">-212.1</td>
+                </tr>
+                <tr class="zebra">
+                    <td class="text-left">Brexit (2016)</td>
+                    <td class="text-right val">-42.0</td>
+                    <td class="text-right val">15.2</td>
+                    <td class="text-right val">-38.5</td>
+                    <td class="text-right val">5.5</td>
+                    <td class="text-right val">-12.0</td>
+                    <td class="text-right val">-71.8</td>
+                </tr>
+                <tr>
+                    <td class="text-left">Taper Tantrum (2013)</td>
+                    <td class="text-right val">-30.5</td>
+                    <td class="text-right val">-65.0</td>
+                    <td class="text-right val">12.4</td>
+                    <td class="text-right val">-8.5</td>
+                    <td class="text-right val">-22.0</td>
+                    <td class="text-right val">-113.6</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+
+    
+    <div id="p-conc" class="panel">
+        <div style="flex: 1;">
+            <h2>Top 10 Exposures</h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th class="text-left">Entity</th>
+                        <th class="text-left">Sector</th>
+                        <th class="text-right">Exposure (M)</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr><td class="text-left">AAPL US</td><td class="text-left muted">Technology</td><td class="text-right val">45.2</td></tr>
+                    <tr class="zebra"><td class="text-left">US Treas 10Y</td><td class="text-left muted">Sovereign</td><td class="text-right val">38.0</td></tr>
+                    <tr><td class="text-left">MSFT US</td><td class="text-left muted">Technology</td><td class="text-right val">34.5</td></tr>
+                    <tr class="zebra"><td class="text-left">JPM US</td><td class="text-left muted">Financials</td><td class="text-right val">28.1</td></tr>
+                    <tr><td class="text-left">XOM US</td><td class="text-left muted">Energy</td><td class="text-right val">25.0</td></tr>
+                    <tr class="zebra"><td class="text-left">UK Gilt 5Y</td><td class="text-left muted">Sovereign</td><td class="text-right val">22.4</td></tr>
+                    <tr><td class="text-left">AMZN US</td><td class="text-left muted">Cons Disc</td><td class="text-right val">21.8</td></tr>
+                    <tr class="zebra"><td class="text-left">BHP AU</td><td class="text-left muted">Materials</td><td class="text-right val">19.5</td></tr>
+                    <tr><td class="text-left">Bund 10Y</td><td class="text-left muted">Sovereign</td><td class="text-right val">18.2</td></tr>
+                    <tr class="zebra"><td class="text-left">NVDA US</td><td class="text-left muted">Technology</td><td class="text-right val">16.0</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    
+    <div id="p-greeks" class="panel">
+        <div>
+            <h2>Net Greeks Exposure</h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th class="text-left">Class</th>
+                        <th class="text-right">Delta ($M)</th>
+                        <th class="text-right">Gamma ($M)</th>
+                        <th class="text-right">Vega ($k)</th>
+                        <th class="text-right">Theta ($k)</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td class="text-left">Equities</td>
+                        <td class="text-right val">420.5</td>
+                        <td class="text-right val">-12.4</td>
+                        <td class="text-right val">850</td>
+                        <td class="text-right val">-125</td>
+                    </tr>
+                    <tr class="zebra">
+                        <td class="text-left">Fixed Inc</td>
+                        <td class="text-right val">-210.0</td>
+                        <td class="text-right val">5.2</td>
+                        <td class="text-right val">320</td>
+                        <td class="text-right val">-45</td>
+                    </tr>
+                    <tr>
+                        <td class="text-left">FX</td>
+                        <td class="text-right val">115.0</td>
+                        <td class="text-right val">8.1</td>
+                        <td class="text-right val">410</td>
+                        <td class="text-right val">-60</td>
+                    </tr>
+                    <tr class="zebra">
+                        <td class="text-left">Credit</td>
+                        <td class="text-right val">180.2</td>
+                        <td class="text-right val">-4.5</td>
+                        <td class="text-right val">120</td>
+                        <td class="text-right val">-15</td>
+                    </tr>
+                    <tr class="total">
+                        <td class="text-left">Portfolio</td>
+                        <td class="text-right val">505.7</td>
+                        <td class="text-right val">-3.6</td>
+                        <td class="text-right val">1,700</td>
+                        <td class="text-right val">-245</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+        
+        <div>
+            <h2>FX Delta by Currency (USD Equivalent M)</h2>
+            <table style="table-layout: auto;">
+                <tbody>
+                    <tr>
+                        <td style="width: 40px;" class="val">USD</td>
+                        <td style="width: 40px;" class="text-right val">145</td>
+                        <td><div class="hbar-container"><div class="hbar-fill" style="width: 100%;"></div></div></td>
+                    </tr>
+                    <tr class="zebra">
+                        <td class="val">EUR</td>
+                        <td class="text-right val">-85</td>
+                        
+                        <td><div class="hbar-container"><div class="hbar-fill" style="width: 58%; background-color:#8899aa;"></div></div></td>
+                    </tr>
+                    <tr>
+                        <td class="val">GBP</td>
+                        <td class="text-right val">62</td>
+                        <td><div class="hbar-container"><div class="hbar-fill" style="width: 42%;"></div></div></td>
+                    </tr>
+                    <tr class="zebra">
+                        <td class="val">JPY</td>
+                        <td class="text-right val">-40</td>
+                        <td><div class="hbar-container"><div class="hbar-fill" style="width: 27%; background-color:#8899aa;"></div></div></td>
+                    </tr>
+                    <tr>
+                        <td class="val">CHF</td>
+                        <td class="text-right val">15</td>
+                        <td><div class="hbar-container"><div class="hbar-fill" style="width: 10%;"></div></div></td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    
+    <div id="p-ts" class="panel">
+        <h2>30-Day Rolling VaR vs Actual P&L</h2>
+        <div id="ts-chart-container">
+            <canvas id="ts-canvas"></canvas>
+        </div>
+    </div>
+
+</div>
+
+<script>
+
+    function drawSparklines() {
+        const sparks = document.querySelectorAll('.sparkline');
+        sparks.forEach(canvas => {
+            const ctx = canvas.getContext('2d');
+            const pts = canvas.getAttribute('data-pts').split(',').map(Number);
+
+            const rect = canvas.getBoundingClientRect();
+            canvas.width = rect.width * window.devicePixelRatio;
+            canvas.height = rect.height * window.devicePixelRatio;
+            ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
+            
+            const w = rect.width;
+            const h = rect.height;
+            
+            const max = Math.max(...pts);
+            const min = Math.min(...pts);
+            const range = max - min || 1;
+            
+            const step = w / (pts.length - 1);
+            
+            ctx.beginPath();
+            ctx.strokeStyle = '#555';
+            ctx.lineWidth = 1;
+            
+            pts.forEach((p, i) => {
+                const x = i * step;
+
+                const y = h - ((p - min) / range) * (h - 2) - 1; 
+                if (i === 0) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+            });
+            ctx.stroke();
+
+            const lastY = h - ((pts[pts.length-1] - min) / range) * (h - 2) - 1;
+            ctx.beginPath();
+            ctx.fillStyle = '#000';
+            ctx.arc(w - 2, lastY, 1.5, 0, Math.PI * 2);
+            ctx.fill();
+        });
+    }
+
+    function drawTimeSeries() {
+        const canvas = document.getElementById('ts-canvas');
+        const container = document.getElementById('ts-chart-container');
+        const ctx = canvas.getContext('2d');
+        
+        const rect = container.getBoundingClientRect();
+        canvas.width = rect.width * window.devicePixelRatio;
+        canvas.height = rect.height * window.devicePixelRatio;
+        ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
+        
+        const w = rect.width;
+        const h = rect.height;
+
+        const days = 30;
+        const pnl = [];
+        const varLimit = [];
+
+        let currentVar = -40;
+        for(let i=0; i<days; i++) {
+
+            let p = (Math.sin(i * 0.5) * 20) + (Math.cos(i * 1.2) * 15) + (Math.random() * 10 - 5);
+
+            if(i === 12) p = -52;
+            if(i === 24) p = -48;
+            
+            pnl.push(p);
+
+            currentVar += (Math.random() * 2 - 1);
+            varLimit.push(currentVar);
+        }
+
+        const maxVal = Math.max(Math.max(...pnl), 10);
+        const minVal = Math.min(Math.min(...pnl), Math.min(...varLimit), -60);
+        const range = maxVal - minVal;
+        
+        const mapY = (val) => h - ((val - minVal) / range) * h;
+        const stepX = w / days;
+        
+        const zeroY = mapY(0);
+
+        ctx.beginPath();
+        ctx.strokeStyle = '#dddddd';
+        ctx.lineWidth = 1;
+        ctx.moveTo(0, zeroY);
+        ctx.lineTo(w, zeroY);
+        ctx.stroke();
+
+        const barW = (w / days) * 0.6;
+        for(let i=0; i<days; i++) {
+            const val = pnl[i];
+            const x = i * stepX + (stepX - barW)/2;
+            const y = mapY(val);
+            
+            ctx.fillStyle = '#a0aab5';
+            if (val >= 0) {
+                ctx.fillRect(x, y, barW, zeroY - y);
+            } else {
+                ctx.fillRect(x, zeroY, barW, y - zeroY);
+            }
+        }
+
+        ctx.beginPath();
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 1.5;
+        for(let i=0; i<days; i++) {
+            const x = i * stepX + stepX/2;
+            const y = mapY(varLimit[i]);
+            if(i===0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+
+        for(let i=0; i<days; i++) {
+            if(pnl[i] < varLimit[i]) {
+                const x = i * stepX + stepX/2;
+                const y = mapY(pnl[i]);
+                
+                ctx.beginPath();
+                ctx.fillStyle = '#c00000'; // Alert Red
+                ctx.arc(x, y, 3, 0, Math.PI*2);
+                ctx.fill();
+            }
+        }
+    }
+
+    window.onload = () => {
+        drawSparklines();
+        drawTimeSeries();
+    };
+
+    window.onresize = () => {
+        drawSparklines();
+        drawTimeSeries();
+    };
+</script>
+
+</body>
+</html>

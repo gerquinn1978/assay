@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Market Risk Dashboard</title>
+<style>
+    :root {
+        --bg-color: #0d1117;
+        --panel-bg: #161b22;
+        --text-main: #c9d1d9;
+        --text-muted: #8b949e;
+        --border-color: #30363d;
+        --positive: #3fb950;
+        --negative: #f85149;
+        --warning: #d29922;
+        --accent: #58a6ff;
+        --font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    }
+    
+    * { box-sizing: border-box; }
+    
+    body {
+        margin: 0;
+        padding: 16px;
+        background-color: var(--bg-color);
+        color: var(--text-main);
+        font-family: var(--font-family);
+        font-size: 13px;
+        -webkit-font-smoothing: antialiased;
+    }
+
+    h1, h2, h3, h4 { margin: 0 0 10px 0; font-weight: 600; }
+    h2 { font-size: 15px; color: #fff; border-bottom: 1px solid var(--border-color); padding-bottom: 6px; margin-bottom: 12px; }
+    
+    .header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-end;
+        border-bottom: 2px solid var(--border-color);
+        padding-bottom: 12px;
+        margin-bottom: 16px;
+    }
+    
+    .header-title { font-size: 24px; color: #fff; margin: 0; }
+    .header-stats { display: flex; gap: 24px; text-align: right; }
+    .stat-label { color: var(--text-muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; }
+    .stat-value { font-size: 20px; font-weight: bold; color: #fff; }
+
+    .grid-container {
+        display: grid;
+        grid-template-columns: repeat(12, 1fr);
+        gap: 16px;
+    }
+
+    .panel {
+        background-color: var(--panel-bg);
+        border: 1px solid var(--border-color);
+        border-radius: 6px;
+        padding: 14px;
+        display: flex;
+        flex-direction: column;
+    }
+
+    .col-span-12 { grid-column: span 12; }
+    .col-span-8 { grid-column: span 8; }
+    .col-span-7 { grid-column: span 7; }
+    .col-span-6 { grid-column: span 6; }
+    .col-span-5 { grid-column: span 5; }
+    .col-span-4 { grid-column: span 4; }
+
+    table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+    th, td { padding: 6px 8px; text-align: right; border-bottom: 1px solid #21262d; }
+    th { color: var(--text-muted); font-weight: 500; font-size: 11px; text-transform: uppercase; border-bottom: 1px solid var(--border-color); }
+    th:first-child, td:first-child { text-align: left; font-weight: 500; color: #fff; }
+    tr:last-child td { border-bottom: none; }
+    
+    .total-row td { font-weight: bold; color: #fff; border-top: 2px solid var(--border-color); }
+
+    .pos { color: var(--positive); }
+    .neg { color: var(--negative); }
+    .warn { color: var(--warning); font-weight: bold; }
+    
+    .util-bar-bg { width: 100%; background-color: #21262d; height: 8px; border-radius: 4px; overflow: hidden; margin-top: 4px; }
+    .util-bar-fill { height: 100%; background-color: var(--accent); transition: width 0.3s; }
+    .util-bar-fill.warning { background-color: var(--warning); }
+    .util-bar-fill.critical { background-color: var(--negative); }
+
+    .canvas-container { position: relative; width: 100%; flex-grow: 1; min-height: 200px; }
+    canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+
+    .heatmap-cell { border-radius: 3px; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,0.8); text-align: center; font-weight: 500; }
+    
+    .legend { display: flex; gap: 12px; font-size: 11px; margin-bottom: 8px; justify-content: flex-end; }
+    .legend-item { display: flex; align-items: center; gap: 4px; }
+    .legend-box { width: 10px; height: 10px; border-radius: 2px; }
+
+</style>
+</head>
+<body>
+
+<div class="header">
+    <div>
+        <h1 class="header-title">Global Markets Risk Dashboard</h1>
+        <div class="stat-label" style="margin-top: 4px;">Last Updated: <span id="timestamp"></span> | Base CCY: USD</div>
+    </div>
+    <div class="header-stats">
+        <div>
+            <div class="stat-label">Total Portfolio Value</div>
+            <div class="stat-value">$2.45B</div>
+        </div>
+        <div>
+            <div class="stat-label">Total 1D 99% VaR</div>
+            <div class="stat-value neg">-$38.4M</div>
+        </div>
+        <div>
+            <div class="stat-label">Active Limit Breaches</div>
+            <div class="stat-value warn">2</div>
+        </div>
+    </div>
+</div>
+
+<div class="grid-container">
+    
+    
+    <div class="panel col-span-7">
+        <h2>Risk Metrics (USD Millions)</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>Asset Class</th>
+                    <th>Exposure</th>
+                    <th>1D 95% VaR</th>
+                    <th>1D 99% VaR</th>
+                    <th>1D 99% ES</th>
+                </tr>
+            </thead>
+            <tbody id="metrics-body"></tbody>
+        </table>
+    </div>
+
+    
+    <div class="panel col-span-5">
+        <h2>Desk VaR Limits Utilization (95%)</h2>
+        <table style="margin-top: -6px;">
+            <tbody id="util-body"></tbody>
+        </table>
+    </div>
+
+    
+    <div class="panel col-span-8">
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+            <h2>30-Day Rolling VaR vs Actual P&L</h2>
+            <div class="legend">
+                <div class="legend-item"><div class="legend-box" style="background: rgba(88, 166, 255, 0.2); border: 1px solid var(--accent);"></div> VaR 99%</div>
+                <div class="legend-item"><div class="legend-box" style="background: var(--positive);"></div> Positive P&L</div>
+                <div class="legend-item"><div class="legend-box" style="background: var(--negative);"></div> Negative P&L</div>
+                <div class="legend-item"><div class="legend-box" style="background: var(--warning); border-radius: 50%;"></div> Backtest Exception</div>
+            </div>
+        </div>
+        <div class="canvas-container" style="min-height: 240px;">
+            <canvas id="tsCanvas"></canvas>
+        </div>
+    </div>
+
+    
+    <div class="panel col-span-4">
+        <h2>Historical Stress Tests (P&L Impact $M)</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>Scenario</th>
+                    <th>Equities</th>
+                    <th>Rates</th>
+                    <th>Credit</th>
+                    <th>Total</th>
+                </tr>
+            </thead>
+            <tbody id="stress-body"></tbody>
+        </table>
+    </div>
+
+    
+    <div class="panel col-span-8">
+        <h2>Greeks Exposure (Aggregate)</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>Asset Class</th>
+                    <th>Delta ($M equivalent)</th>
+                    <th>Gamma ($M/1%)</th>
+                    <th>Vega ($M/1 vol)</th>
+                    <th>Theta ($M/day)</th>
+                </tr>
+            </thead>
+            <tbody id="greeks-body"></tbody>
+        </table>
+    </div>
+
+    
+    <div class="panel col-span-4">
+        <h2>Net Delta by Currency ($M)</h2>
+        <div class="canvas-container">
+            <canvas id="ccyCanvas"></canvas>
+        </div>
+    </div>
+
+    
+    <div class="panel col-span-7">
+        <h2>Top 10 Single-Name Exposures</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>Instrument / Entity</th>
+                    <th>Asset Class</th>
+                    <th>Sector</th>
+                    <th>Exposure ($M)</th>
+                </tr>
+            </thead>
+            <tbody id="top10-body"></tbody>
+        </table>
+    </div>
+
+    
+    <div class="panel col-span-5">
+        <h2>Sector Concentration</h2>
+        <div style="display: flex; height: 100%;">
+            <div class="canvas-container" style="flex: 1;">
+                <canvas id="sectorCanvas"></canvas>
+            </div>
+            <div id="sector-legend" style="flex: 1; display: flex; flex-direction: column; justify-content: center; padding-left: 20px; font-size: 12px;">
+            </div>
+        </div>
+    </div>
+
+</div>
+
+<script>
+
+    const data = {
+        classes: [
+            { name: 'Equities', exp: 850, var95: 11.2, var99: 15.8, es99: 18.2, limit: 15, delta: 450.5, gamma: 25.2, vega: 12.1, theta: -1.5 },
+            { name: 'Fixed Income', exp: 620, var95: 6.5, var99: 9.1, es99: 10.5, limit: 10, delta: 210.0, gamma: 5.1, vega: 4.0, theta: -0.5 },
+            { name: 'FX', exp: 310, var95: 5.1, var99: 7.2, es99: 8.5, limit: 8, delta: 180.2, gamma: 15.4, vega: 8.5, theta: -1.0 },
+            { name: 'Commodities', exp: 140, var95: 11.5, var99: 16.1, es99: 18.5, limit: 12, delta: 85.0, gamma: 8.0, vega: 15.2, theta: -2.0 },
+            { name: 'Credit', exp: 380, var95: 12.8, var99: 17.9, es99: 20.6, limit: 14, delta: 320.5, gamma: 12.5, vega: 6.8, theta: -1.2 },
+            { name: 'Rates', exp: 150, var95: 3.2, var99: 4.5, es99: 5.2, limit: 6, delta: 150.0, gamma: 2.1, vega: 5.0, theta: -0.3 }
+        ],
+        total: { exp: 2450, var95: 28.5, var99: 38.4, es99: 45.2, div: -21.8, delta: 1396.2, gamma: 68.3, vega: 51.6, theta: -6.5 },
+        stress: [
+            { name: '2008 Fin Crisis', eq: -125.4, rates: 45.2, cred: -98.5, total: -230.1 },
+            { name: '2020 COVID Shock', eq: -85.2, rates: 62.0, cred: -75.4, total: -155.8 },
+            { name: '2022 Rate Hike', eq: -65.1, rates: -85.5, cred: -42.1, total: -185.3 },
+            { name: 'Brexit Vote', eq: -35.0, rates: 25.1, cred: -15.2, total: -48.5 },
+            { name: 'Taper Tantrum', eq: -45.5, rates: -52.0, cred: -22.4, total: -105.2 }
+        ],
+        ccy: [
+            { name: 'USD', val: 580 }, { name: 'EUR', val: -145 }, { name: 'GBP', val: 85 }, { name: 'JPY', val: -60 }, { name: 'CHF', val: 35 }
+        ],
+        top10: [
+            { name: 'AAPL US Equity', ac: 'Equities', sector: 'Technology', exp: 125.5 },
+            { name: 'US T-Note 10Y', ac: 'Rates', sector: 'Sovereign', exp: 95.0 },
+            { name: 'JPM 4.5 2030', ac: 'Credit', sector: 'Financials', exp: 75.2 },
+            { name: 'XOM US Equity', ac: 'Equities', sector: 'Energy', exp: 68.4 },
+            { name: 'Bund 10Y', ac: 'Rates', sector: 'Sovereign', exp: -65.1 },
+            { name: 'EUR/USD Spot', ac: 'FX', sector: 'Currency', exp: 55.0 },
+            { name: 'LVMH FP Equity', ac: 'Equities', sector: 'Cons Disc', exp: 48.5 },
+            { name: 'Gold 100oz', ac: 'Commodities', sector: 'Precious Metals', exp: 42.0 },
+            { name: 'BAC 3.8 2028', ac: 'Credit', sector: 'Financials', exp: 38.5 },
+            { name: 'MSFT US Equity', ac: 'Equities', sector: 'Technology', exp: 35.2 }
+        ],
+        sectors: [
+            { name: 'Technology', val: 28, color: '#58a6ff' },
+            { name: 'Financials', val: 22, color: '#3fb950' },
+            { name: 'Sovereign', val: 18, color: '#8957e5' },
+            { name: 'Energy', val: 12, color: '#d29922' },
+            { name: 'Cons Disc', val: 10, color: '#f85149' },
+            { name: 'Other', val: 10, color: '#8b949e' }
+        ],
+        ts: []
+    };
+
+    let baseVar = -35;
+    for (let i = 29; i >= 0; i--) {
+        let date = new Date();
+        date.setDate(date.getDate() - i);
+        let v = baseVar + (Math.sin(i / 3) * 3) + (Math.random() * 2 - 1);
+        let pnl = (Math.random() - 0.45) * 40; 
+        let isException = false;
+
+        if (i === 22 || i === 8) {
+            pnl = v - (Math.random() * 10 + 2);
+            isException = true;
+        }
+        
+        data.ts.push({ 
+            date: date.toLocaleDateString('en-US', {month:'short', day:'numeric'}), 
+            var: v, 
+            pnl: pnl, 
+            exception: isException 
+        });
+    }
+
+    const fmtM = (val) => val === undefined || val === null ? '-' : val.toFixed(1);
+    const fmtColor = (val) => {
+        if(val > 0) return `<span class="pos">${fmtM(val)}</span>`;
+        if(val < 0) return `<span class="neg">${fmtM(val)}</span>`;
+        return fmtM(val);
+    };
+
+    document.getElementById('timestamp').innerText = new Date().toLocaleString();
+
+    const metricsBody = document.getElementById('metrics-body');
+    data.classes.forEach(c => {
+        metricsBody.innerHTML += `
+            <tr>
+                <td>${c.name}</td>
+                <td>${fmtM(c.exp)}</td>
+                <td>${fmtM(c.var95)}</td>
+                <td>${fmtM(c.var99)}</td>
+                <td>${fmtM(c.es99)}</td>
+            </tr>
+        `;
+    });
+    metricsBody.innerHTML += `
+        <tr style="color: var(--text-muted); font-style: italic;">
+            <td>Diversification</td>
+            <td>-</td>
+            <td>${fmtColor(data.total.div)}</td>
+            <td>-</td>
+            <td>-</td>
+        </tr>
+        <tr class="total-row">
+            <td>Total Portfolio</td>
+            <td>${fmtM(data.total.exp)}</td>
+            <td>${fmtM(data.total.var95)}</td>
+            <td>${fmtM(data.total.var99)}</td>
+            <td>${fmtM(data.total.es99)}</td>
+        </tr>
+    `;
+
+    const utilBody = document.getElementById('util-body');
+    data.classes.forEach(c => {
+        let pct = (c.var95 / c.limit) * 100;
+        let utilClass = '';
+        let textClass = '';
+        if (pct >= 100) { utilClass = 'critical'; textClass = 'neg'; }
+        else if (pct >= 90) { utilClass = 'warning'; textClass = 'warn'; }
+        
+        utilBody.innerHTML += `
+            <tr>
+                <td style="width: 30%; border:none; padding-bottom: 2px;">${c.name}</td>
+                <td style="width: 20%; border:none; padding-bottom: 2px; text-align: right;" class="${textClass}">${pct.toFixed(1)}%</td>
+                <td style="width: 50%; border:none; padding-bottom: 2px; text-align: right; color: var(--text-muted);">${fmtM(c.var95)} / ${c.limit}M</td>
+            </tr>
+            <tr>
+                <td colspan="3" style="padding-top: 0;">
+                    <div class="util-bar-bg"><div class="util-bar-fill ${utilClass}" style="width: ${Math.min(pct, 100)}%;"></div></div>
+                </td>
+            </tr>
+        `;
+    });
+
+    const stressBody = document.getElementById('stress-body');
+    const getHeatmapColor = (val) => {
+        if (val > 0) return `background-color: rgba(63, 185, 80, ${Math.min(val/100, 0.8)});`;
+        return `background-color: rgba(248, 81, 73, ${Math.min(Math.abs(val)/150, 0.8)});`;
+    };
+    data.stress.forEach(s => {
+        stressBody.innerHTML += `
+            <tr>
+                <td>${s.name}</td>
+                <td class="heatmap-cell" style="${getHeatmapColor(s.eq)}">${fmtM(s.eq)}</td>
+                <td class="heatmap-cell" style="${getHeatmapColor(s.rates)}">${fmtM(s.rates)}</td>
+                <td class="heatmap-cell" style="${getHeatmapColor(s.cred)}">${fmtM(s.cred)}</td>
+                <td class="heatmap-cell" style="${getHeatmapColor(s.total)}; font-weight: bold;">${fmtM(s.total)}</td>
+            </tr>
+        `;
+    });
+
+    const greeksBody = document.getElementById('greeks-body');
+    data.classes.forEach(c => {
+        greeksBody.innerHTML += `
+            <tr>
+                <td>${c.name}</td>
+                <td>${fmtColor(c.delta)}</td>
+                <td>${fmtM(c.gamma)}</td>
+                <td>${fmtM(c.vega)}</td>
+                <td>${fmtColor(c.theta)}</td>
+            </tr>
+        `;
+    });
+    greeksBody.innerHTML += `
+        <tr class="total-row">
+            <td>Total</td>
+            <td>${fmtColor(data.total.delta)}</td>
+            <td>${fmtM(data.total.gamma)}</td>
+            <td>${fmtM(data.total.vega)}</td>
+            <td>${fmtColor(data.total.theta)}</td>
+        </tr>
+    `;
+
+    const top10Body = document.getElementById('top10-body');
+    data.top10.forEach(t => {
+        top10Body.innerHTML += `
+            <tr>
+                <td>${t.name}</td>
+                <td style="color: var(--text-muted);">${t.ac}</td>
+                <td style="color: var(--text-muted);">${t.sector}</td>
+                <td>${fmtColor(t.exp)}</td>
+            </tr>
+        `;
+    });
+
+    function setupCanvas(id) {
+        const canvas = document.getElementById(id);
+        const rect = canvas.parentElement.getBoundingClientRect();
+
+        const dpr = window.devicePixelRatio || 1;
+        canvas.width = rect.width * dpr;
+        canvas.height = rect.height * dpr;
+        const ctx = canvas.getContext('2d');
+        ctx.scale(dpr, dpr);
+        return { ctx, width: rect.width, height: rect.height };
+    }
+
+    function drawTimeSeries() {
+        const { ctx, width, height } = setupCanvas('tsCanvas');
+        const pad = { top: 20, bottom: 30, left: 40, right: 20 };
+        const chartW = width - pad.left - pad.right;
+        const chartH = height - pad.top - pad.bottom;
+
+        let minY = Math.min(...data.ts.map(d => Math.min(d.var, d.pnl))) * 1.2;
+        let maxY = Math.max(...data.ts.map(d => d.pnl)) * 1.2;
+        if (maxY < 10) maxY = 10;
+        
+        const mapX = (idx) => pad.left + (idx / (data.ts.length - 1)) * chartW;
+        const mapY = (val) => pad.top + chartH - ((val - minY) / (maxY - minY)) * chartH;
+        
+        const zeroY = mapY(0);
+
+        ctx.strokeStyle = '#30363d';
+        ctx.lineWidth = 1;
+        ctx.fillStyle = '#8b949e';
+        ctx.font = '10px sans-serif';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        
+        const ticks = 5;
+        for (let i = 0; i <= ticks; i++) {
+            let val = minY + (maxY - minY) * (i / ticks);
+            let y = mapY(val);
+            ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(width - pad.right, y); ctx.stroke();
+            ctx.fillText(Math.round(val), pad.left - 8, y);
+        }
+
+        ctx.strokeStyle = '#8b949e';
+        ctx.beginPath(); ctx.moveTo(pad.left, zeroY); ctx.lineTo(width - pad.right, zeroY); ctx.stroke();
+
+        ctx.fillStyle = 'rgba(88, 166, 255, 0.15)';
+        ctx.beginPath();
+        ctx.moveTo(mapX(0), zeroY);
+        data.ts.forEach((d, i) => ctx.lineTo(mapX(i), mapY(d.var)));
+        ctx.lineTo(mapX(data.ts.length - 1), zeroY);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = '#58a6ff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        data.ts.forEach((d, i) => {
+            if (i === 0) ctx.moveTo(mapX(i), mapY(d.var));
+            else ctx.lineTo(mapX(i), mapY(d.var));
+        });
+        ctx.stroke();
+
+        const barW = (chartW / data.ts.length) * 0.6;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+
+        data.ts.forEach((d, i) => {
+            const x = mapX(i);
+            const y = mapY(d.pnl);
+            
+            ctx.fillStyle = d.pnl >= 0 ? '#3fb950' : '#f85149';
+            ctx.fillRect(x - barW/2, Math.min(y, zeroY), barW, Math.abs(zeroY - y));
+
+            if (d.exception) {
+                ctx.fillStyle = '#d29922';
+                ctx.beginPath();
+                ctx.arc(x, y - 10, 4, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            if (i % 5 === 0 || i === data.ts.length - 1) {
+                ctx.fillStyle = '#8b949e';
+                ctx.fillText(d.date, x, height - pad.bottom + 8);
+            }
+        });
+    }
+
+    function drawCCYChart() {
+        const { ctx, width, height } = setupCanvas('ccyCanvas');
+        const pad = { top: 20, bottom: 30, left: 50, right: 20 };
+        const chartW = width - pad.left - pad.right;
+        const chartH = height - pad.top - pad.bottom;
+
+        let maxVal = Math.max(...data.ccy.map(d => Math.abs(d.val))) * 1.2;
+        
+        const mapX = (val) => pad.left + ((val + maxVal) / (maxVal * 2)) * chartW;
+        const zeroX = mapX(0);
+        const barH = chartH / data.ccy.length * 0.6;
+
+        ctx.strokeStyle = '#30363d';
+        ctx.beginPath(); ctx.moveTo(zeroX, pad.top); ctx.lineTo(zeroX, height - pad.bottom); ctx.stroke();
+
+        ctx.font = '11px sans-serif';
+        ctx.textBaseline = 'middle';
+
+        data.ccy.forEach((d, i) => {
+            const y = pad.top + (i + 0.5) * (chartH / data.ccy.length);
+            const x = mapX(d.val);
+
+            ctx.fillStyle = '#c9d1d9';
+            ctx.textAlign = 'right';
+            ctx.fillText(d.name, pad.left - 10, y);
+
+            ctx.fillStyle = d.val >= 0 ? '#3fb950' : '#f85149';
+            ctx.fillRect(Math.min(zeroX, x), y - barH/2, Math.abs(x - zeroX), barH);
+
+            ctx.fillStyle = '#fff';
+            ctx.textAlign = d.val >= 0 ? 'left' : 'right';
+            ctx.fillText(d.val, d.val >= 0 ? x + 5 : x - 5, y);
+        });
+    }
+
+    function drawSectorChart() {
+        const { ctx, width, height } = setupCanvas('sectorCanvas');
+        const cx = width / 2;
+        const cy = height / 2;
+        const radius = Math.min(cx, cy) * 0.8;
+        
+        let total = data.sectors.reduce((sum, s) => sum + s.val, 0);
+        let currentAngle = -Math.PI / 2;
+
+        const legendDiv = document.getElementById('sector-legend');
+        legendDiv.innerHTML = '';
+
+        data.sectors.forEach(s => {
+            let sliceAngle = (s.val / total) * 2 * Math.PI;
+            
+            ctx.beginPath();
+            ctx.moveTo(cx, cy);
+            ctx.arc(cx, cy, radius, currentAngle, currentAngle + sliceAngle);
+            ctx.closePath();
+            
+            ctx.fillStyle = s.color;
+            ctx.fill();
+            ctx.strokeStyle = '#161b22';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            
+            currentAngle += sliceAngle;
+
+            legendDiv.innerHTML += `
+                <div style="display: flex; align-items: center; margin-bottom: 8px;">
+                    <div style="width: 12px; height: 12px; background-color: ${s.color}; margin-right: 8px; border-radius: 2px;"></div>
+                    <div style="flex: 1; color: var(--text-main);">${s.name}</div>
+                    <div style="font-weight: bold;">${s.val}%</div>
+                </div>
+            `;
+        });
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius * 0.6, 0, 2 * Math.PI);
+        ctx.fillStyle = '#161b22';
+        ctx.fill();
+    }
+
+    window.onload = () => {
+        drawTimeSeries();
+        drawCCYChart();
+        drawSectorChart();
+    };
+
+    window.onresize = () => {
+        drawTimeSeries();
+        drawCCYChart();
+        drawSectorChart();
+    };
+
+</script>
+</body>
+</html>

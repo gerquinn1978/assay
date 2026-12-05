@@ -1,0 +1,652 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Market Risk Dashboard — Global Trading Desk</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #0a0e17; color: #e0e6ed; font-size: 13px; }
+.header { background: linear-gradient(135deg, #0d1321 0%, #1a1f35 100%); padding: 12px 24px; display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #1e90ff; }
+.header h1 { font-size: 20px; font-weight: 600; color: #fff; letter-spacing: 0.5px; }
+.header h1 span { color: #1e90ff; }
+.header-info { display: flex; gap: 24px; align-items: center; font-size: 12px; color: #8892a4; }
+.header-info .live-dot { width: 8px; height: 8px; background: #00e676; border-radius: 50%; display: inline-block; animation: pulse 1.5s infinite; margin-right: 4px; }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+.alert-badge { background: #ff1744; color: #fff; padding: 3px 10px; border-radius: 12px; font-weight: 600; font-size: 11px; }
+.dashboard { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; padding: 12px; }
+.card { background: #111827; border: 1px solid #1e293b; border-radius: 8px; padding: 14px; overflow: hidden; }
+.card-title { font-size: 13px; font-weight: 600; color: #64b5f6; margin-bottom: 10px; text-transform: uppercase; letter-spacing: 0.8px; display: flex; align-items: center; gap: 6px; }
+.card-title .icon { font-size: 15px; }
+.span-2 { grid-column: span 2; }
+.span-3 { grid-column: span 3; }
+.span-4 { grid-column: span 4; }
+table { width: 100%; border-collapse: collapse; font-size: 12px; }
+th { background: #1a2332; color: #90a4ae; font-weight: 600; padding: 6px 8px; text-align: right; border-bottom: 1px solid #263238; white-space: nowrap; }
+th:first-child { text-align: left; }
+td { padding: 5px 8px; text-align: right; border-bottom: 1px solid #1a2332; white-space: nowrap; }
+td:first-child { text-align: left; color: #b0bec5; font-weight: 500; }
+tr:hover { background: #1a2332; }
+.negative { color: #ff5252; }
+.positive { color: #69f0ae; }
+.warning { color: #ffab40; }
+.neutral { color: #90a4ae; }
+
+.kpi-row { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; padding: 0 12px; margin-top: 12px; }
+.kpi-card { background: #111827; border: 1px solid #1e293b; border-radius: 8px; padding: 14px; text-align: center; }
+.kpi-value { font-size: 22px; font-weight: 700; color: #fff; margin: 4px 0; }
+.kpi-label { font-size: 11px; color: #8892a4; text-transform: uppercase; letter-spacing: 0.5px; }
+.kpi-sub { font-size: 11px; margin-top: 4px; }
+
+.bar-container { width: 100%; background: #1a2332; border-radius: 4px; height: 18px; position: relative; overflow: hidden; }
+.bar-fill { height: 100%; border-radius: 4px; transition: width 0.5s; display: flex; align-items: center; justify-content: flex-end; padding-right: 4px; font-size: 10px; font-weight: 600; }
+.bar-green { background: linear-gradient(90deg, #1b5e20, #4caf50); }
+.bar-amber { background: linear-gradient(90deg, #e65100, #ff9800); }
+.bar-red { background: linear-gradient(90deg, #b71c1c, #f44336); }
+
+canvas { display: block; }
+
+.chart-container { position: relative; width: 100%; }
+
+.scenario-bar { display: flex; align-items: center; margin-bottom: 6px; }
+.scenario-label { width: 130px; font-size: 11px; color: #b0bec5; flex-shrink: 0; }
+.scenario-bar-track { flex: 1; height: 20px; background: #1a2332; border-radius: 3px; position: relative; overflow: hidden; }
+.scenario-bar-fill { height: 100%; border-radius: 3px; display: flex; align-items: center; padding-left: 6px; font-size: 10px; font-weight: 600; color: #fff; }
+
+.concentration-row { display: flex; align-items: center; margin-bottom: 4px; font-size: 11px; }
+.concentration-label { width: 90px; color: #b0bec5; flex-shrink: 0; }
+.concentration-bar-track { flex: 1; height: 14px; background: #1a2332; border-radius: 3px; overflow: hidden; margin: 0 8px; }
+.concentration-bar-fill { height: 100%; border-radius: 3px; }
+.concentration-val { width: 40px; text-align: right; color: #90a4ae; }
+
+.greeks-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+.greek-box { background: #1a2332; border-radius: 6px; padding: 10px; text-align: center; }
+.greek-name { font-size: 14px; font-weight: 700; color: #64b5f6; }
+.greek-val { font-size: 16px; font-weight: 600; margin-top: 4px; }
+.greek-unit { font-size: 10px; color: #78909c; }
+
+.tab-bar { display: flex; gap: 2px; margin-bottom: 10px; }
+.tab { padding: 5px 14px; background: #1a2332; border-radius: 4px 4px 0 0; cursor: pointer; font-size: 11px; color: #8892a4; border: 1px solid #263238; border-bottom: none; }
+.tab.active { background: #263238; color: #64b5f6; font-weight: 600; }
+
+.legend { display: flex; gap: 16px; margin-top: 8px; font-size: 11px; flex-wrap: wrap; }
+.legend-item { display: flex; align-items: center; gap: 4px; }
+.legend-dot { width: 10px; height: 10px; border-radius: 2px; }
+
+.breach-tag { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 10px; font-weight: 600; }
+.breach-ok { background: rgba(76,175,80,0.15); color: #69f0ae; }
+.breach-warn { background: rgba(255,152,0,0.2); color: #ffab40; }
+.breach-crit { background: rgba(244,67,54,0.2); color: #ff5252; }
+
+.mini-table th, .mini-table td { padding: 4px 6px; font-size: 11px; }
+
+.delta-currency { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+.delta-chip { background: #1a2332; border-radius: 6px; padding: 8px 14px; text-align: center; min-width: 80px; }
+.delta-chip .ccy { font-size: 12px; font-weight: 700; color: #b0bec5; }
+.delta-chip .val { font-size: 15px; font-weight: 600; margin-top: 2px; }
+
+.section-divider { grid-column: span 4; border-top: 1px solid #263238; margin: 4px 0; }
+</style>
+</head>
+<body>
+
+<div class="header">
+    <h1><span>◆</span> Market Risk Dashboard <span style="font-size:13px; font-weight:400; color:#8892a4;">— Global Trading Desk</span></h1>
+    <div class="header-info">
+        <span><span class="live-dot"></span> LIVE</span>
+        <span>COB Date: <strong style="color:#fff;">2024-12-19</strong></span>
+        <span>Last Update: <strong style="color:#fff;">16:32:15 EST</strong></span>
+        <span class="alert-badge">2 LIMIT BREACHES</span>
+    </div>
+</div>
+
+<div class="kpi-row">
+    <div class="kpi-card">
+        <div class="kpi-label">Total Portfolio Value</div>
+        <div class="kpi-value">$2.41B</div>
+        <div class="kpi-sub positive">▲ +0.34% MTD</div>
+    </div>
+    <div class="kpi-card">
+        <div class="kpi-label">1D VaR (95%)</div>
+        <div class="kpi-value negative">$18.7M</div>
+        <div class="kpi-sub warning">73.2% of limit</div>
+    </div>
+    <div class="kpi-card">
+        <div class="kpi-label">1D VaR (99%)</div>
+        <div class="kpi-value negative">$27.3M</div>
+        <div class="kpi-sub warning">78.0% of limit</div>
+    </div>
+    <div class="kpi-card">
+        <div class="kpi-label">Expected Shortfall (99%)</div>
+        <div class="kpi-value negative">$38.5M</div>
+        <div class="kpi-sub neutral">ES/VaR ratio: 1.41</div>
+    </div>
+    <div class="kpi-card">
+        <div class="kpi-label">Backtesting Exceptions (250d)</div>
+        <div class="kpi-value warning">4</div>
+        <div class="kpi-sub" style="color:#69f0ae;">Green zone (≤4)</div>
+    </div>
+    <div class="kpi-card">
+        <div class="kpi-label">Max Stress Loss</div>
+        <div class="kpi-value negative">-$142M</div>
+        <div class="kpi-sub neutral">2008 Crisis scenario</div>
+    </div>
+</div>
+
+<div class="dashboard">
+    
+    <div class="card span-2">
+        <div class="card-title"><span class="icon">📊</span> Value at Risk by Asset Class ($M)</div>
+        <table>
+            <thead>
+                <tr><th>Asset Class</th><th>Notional ($M)</th><th>VaR 95%</th><th>VaR 99%</th><th>ES 99%</th><th>% of Total VaR</th></tr>
+            </thead>
+            <tbody>
+                <tr><td>Equities</td><td>892.4</td><td class="negative">7.2</td><td class="negative">10.8</td><td class="negative">15.1</td><td>38.5%</td></tr>
+                <tr><td>Fixed Income</td><td>624.1</td><td class="negative">4.1</td><td class="negative">5.9</td><td class="negative">8.4</td><td>21.9%</td></tr>
+                <tr><td>FX</td><td>318.7</td><td class="negative">2.8</td><td class="negative">4.1</td><td class="negative">5.7</td><td>15.0%</td></tr>
+                <tr><td>Commodities</td><td>215.3</td><td class="negative">2.3</td><td class="negative">3.4</td><td class="negative">4.9</td><td>12.3%</td></tr>
+                <tr><td>Credit</td><td>198.6</td><td class="negative">1.4</td><td class="negative">2.0</td><td class="negative">2.9</td><td>7.5%</td></tr>
+                <tr><td>Rates</td><td>162.9</td><td class="negative">0.9</td><td class="negative">1.1</td><td class="negative">1.5</td><td>4.8%</td></tr>
+                <tr style="background:#1a2332; font-weight:700;"><td style="color:#64b5f6;">Total (Diversified)</td><td style="color:#fff;">2,412.0</td><td class="negative" style="font-weight:700;">18.7</td><td class="negative" style="font-weight:700;">27.3</td><td class="negative" style="font-weight:700;">38.5</td><td style="color:#fff;">100%</td></tr>
+                <tr style="font-size:11px;"><td style="color:#78909c;">Undiversified Sum</td><td></td><td class="neutral">22.4</td><td class="neutral">31.8</td><td class="neutral">44.2</td><td class="neutral">Div. benefit: 16.5%</td></tr>
+            </tbody>
+        </table>
+    </div>
+
+    
+    <div class="card span-2">
+        <div class="card-title"><span class="icon">⚡</span> VaR Limit Utilisation by Desk</div>
+        <table>
+            <thead>
+                <tr><th>Desk</th><th>VaR ($M)</th><th>Limit ($M)</th><th>Utilisation</th><th style="text-align:center; width:200px;">Bar</th><th style="text-align:center;">Status</th></tr>
+            </thead>
+            <tbody id="utilisationTable">
+            </tbody>
+        </table>
+    </div>
+
+    
+    <div class="card span-2" style="min-height: 300px;">
+        <div class="card-title"><span class="icon">📈</span> 30-Day Rolling VaR vs Actual P&L ($M)</div>
+        <div class="chart-container">
+            <canvas id="varChart" height="230"></canvas>
+        </div>
+        <div class="legend">
+            <div class="legend-item"><div class="legend-dot" style="background:#ff5252;"></div> VaR (95%)</div>
+            <div class="legend-item"><div class="legend-dot" style="background:#ff8a80;"></div> VaR (99%)</div>
+            <div class="legend-item"><div class="legend-dot" style="background:#42a5f5;"></div> Actual P&L</div>
+            <div class="legend-item"><div class="legend-dot" style="background:#ffd600; border-radius:50%;"></div> Exception (loss > VaR)</div>
+        </div>
+    </div>
+
+    
+    <div class="card span-2" style="min-height: 300px;">
+        <div class="card-title"><span class="icon">🔥</span> Stress Test Scenarios — Portfolio P&L Impact ($M)</div>
+        <table class="mini-table" style="margin-bottom:12px;">
+            <thead>
+                <tr><th>Scenario</th><th>Equities</th><th>Fixed Inc.</th><th>FX</th><th>Commod.</th><th>Credit</th><th>Rates</th><th style="color:#ff5252;">Total</th></tr>
+            </thead>
+            <tbody>
+                <tr><td>2008 Financial Crisis</td><td class="negative">-68.4</td><td class="negative">-22.1</td><td class="negative">-18.7</td><td class="negative">-14.2</td><td class="negative">-12.8</td><td class="negative">-5.8</td><td class="negative" style="font-weight:700;">-142.0</td></tr>
+                <tr><td>2020 COVID Crash</td><td class="negative">-52.3</td><td class="positive">+8.4</td><td class="negative">-11.2</td><td class="negative">-19.6</td><td class="negative">-9.1</td><td class="positive">+3.2</td><td class="negative" style="font-weight:700;">-80.6</td></tr>
+                <tr><td>2022 Rate Shock</td><td class="negative">-31.7</td><td class="negative">-38.2</td><td class="negative">-5.4</td><td class="positive">+6.8</td><td class="negative">-15.3</td><td class="negative">-11.4</td><td class="negative" style="font-weight:700;">-95.2</td></tr>
+                <tr><td>Brexit (2016)</td><td class="negative">-18.9</td><td class="negative">-4.2</td><td class="negative">-22.8</td><td class="negative">-3.1</td><td class="negative">-5.7</td><td class="negative">-1.9</td><td class="negative" style="font-weight:700;">-56.6</td></tr>
+                <tr><td>Taper Tantrum (2013)</td><td class="negative">-14.2</td><td class="negative">-24.6</td><td class="negative">-8.9</td><td class="negative">-2.4</td><td class="negative">-7.8</td><td class="negative">-6.3</td><td class="negative" style="font-weight:700;">-64.2</td></tr>
+            </tbody>
+        </table>
+        <div id="stressBars"></div>
+    </div>
+
+    
+    <div class="card span-2">
+        <div class="card-title"><span class="icon">Δ</span> Greeks Exposure — Portfolio Level</div>
+        <div class="greeks-grid" style="margin-bottom:14px;">
+            <div class="greek-box"><div class="greek-name">Delta (Δ)</div><div class="greek-val positive">+$42.8M</div><div class="greek-unit">per 1% move</div></div>
+            <div class="greek-box"><div class="greek-name">Gamma (Γ)</div><div class="greek-val positive">+$1.24M</div><div class="greek-unit">per 1% move²</div></div>
+            <div class="greek-box"><div class="greek-name">Vega (ν)</div><div class="greek-val negative">-$3.67M</div><div class="greek-unit">per 1vol pt</div></div>
+            <div class="greek-box"><div class="greek-name">Theta (Θ)</div><div class="greek-val negative">-$0.89M</div><div class="greek-unit">per day</div></div>
+            <div class="greek-box"><div class="greek-name">Rho (ρ)</div><div class="greek-val negative">-$5.12M</div><div class="greek-unit">per 1% rate</div></div>
+        </div>
+        <table class="mini-table">
+            <thead>
+                <tr><th>Asset Class</th><th>Delta ($M)</th><th>Gamma ($K)</th><th>Vega ($K)</th><th>Theta ($K)</th></tr>
+            </thead>
+            <tbody>
+                <tr><td>Equities</td><td class="positive">+24.3</td><td class="positive">+820</td><td class="negative">-1,840</td><td class="negative">-420</td></tr>
+                <tr><td>Fixed Income</td><td class="positive">+8.1</td><td class="positive">+180</td><td class="negative">-640</td><td class="negative">-185</td></tr>
+                <tr><td>FX</td><td class="negative">-5.7</td><td class="positive">+95</td><td class="negative">-520</td><td class="negative">-112</td></tr>
+                <tr><td>Commodities</td><td class="positive">+12.4</td><td class="positive">+110</td><td class="negative">-430</td><td class="negative">-98</td></tr>
+                <tr><td>Credit</td><td class="positive">+2.1</td><td class="negative">-15</td><td class="negative">-180</td><td class="negative">-48</td></tr>
+                <tr><td>Rates</td><td class="positive">+1.6</td><td class="positive">+50</td><td class="negative">-60</td><td class="negative">-27</td></tr>
+            </tbody>
+        </table>
+    </div>
+
+    
+    <div class="card">
+        <div class="card-title"><span class="icon">💱</span> Net Delta by Currency</div>
+        <div class="delta-currency">
+            <div class="delta-chip"><div class="ccy">USD</div><div class="val positive">+$28.4M</div></div>
+            <div class="delta-chip"><div class="ccy">EUR</div><div class="val positive">+$8.7M</div></div>
+            <div class="delta-chip"><div class="ccy">GBP</div><div class="val negative">-$3.2M</div></div>
+            <div class="delta-chip"><div class="ccy">JPY</div><div class="val positive">+$6.1M</div></div>
+            <div class="delta-chip"><div class="ccy">CHF</div><div class="val positive">+$2.8M</div></div>
+        </div>
+        <div class="chart-container" style="margin-top:12px;">
+            <canvas id="currencyChart" height="180"></canvas>
+        </div>
+    </div>
+
+    
+    <div class="card">
+        <div class="card-title"><span class="icon">🎯</span> VaR Contribution by Asset Class</div>
+        <div class="chart-container">
+            <canvas id="varPieChart" height="260"></canvas>
+        </div>
+    </div>
+
+    
+    <div class="card span-2">
+        <div class="card-title"><span class="icon">🏢</span> Top 10 Single-Name Exposures</div>
+        <table class="mini-table">
+            <thead>
+                <tr><th>#</th><th>Issuer / Name</th><th>Sector</th><th>Notional ($M)</th><th>% of Portfolio</th><th>Δ VaR ($M)</th><th>Rating</th></tr>
+            </thead>
+            <tbody>
+                <tr><td>1</td><td>Apple Inc.</td><td>Technology</td><td>87.2</td><td>3.61%</td><td class="negative">1.42</td><td>AA+</td></tr>
+                <tr><td>2</td><td>US Treasury 10Y</td><td>Government</td><td>78.4</td><td>3.25%</td><td class="negative">0.68</td><td>AA+</td></tr>
+                <tr><td>3</td><td>Microsoft Corp.</td><td>Technology</td><td>72.1</td><td>2.99%</td><td class="negative">1.18</td><td>AAA</td></tr>
+                <tr><td>4</td><td>JPMorgan Chase</td><td>Financials</td><td>64.8</td><td>2.69%</td><td class="negative">1.34</td><td>A+</td></tr>
+                <tr><td>5</td><td>Brent Crude Fut.</td><td>Energy/Comm.</td><td>58.3</td><td>2.42%</td><td class="negative">1.87</td><td>—</td></tr>
+                <tr><td>6</td><td>NVIDIA Corp.</td><td>Technology</td><td>54.7</td><td>2.27%</td><td class="negative">2.14</td><td>A</td></tr>
+                <tr><td>7</td><td>EUR/USD Spot</td><td>FX</td><td>51.2</td><td>2.12%</td><td class="negative">0.92</td><td>—</td></tr>
+                <tr><td>8</td><td>Amazon.com</td><td>Cons. Disc.</td><td>48.9</td><td>2.03%</td><td class="negative">1.56</td><td>AA</td></tr>
+                <tr><td>9</td><td>German Bund 10Y</td><td>Government</td><td>45.6</td><td>1.89%</td><td class="negative">0.54</td><td>AAA</td></tr>
+                <tr><td>10</td><td>Gold Futures</td><td>Precious Met.</td><td>41.3</td><td>1.71%</td><td class="negative">0.98</td><td>—</td></tr>
+            </tbody>
+        </table>
+        <div style="margin-top:8px; font-size:11px; color:#78909c;">Top 10 concentration: <strong style="color:#ffab40;">24.98%</strong> of total portfolio | HHI: <strong>312</strong></div>
+    </div>
+
+    
+    <div class="card span-2">
+        <div class="card-title"><span class="icon">📋</span> Sector Concentration</div>
+        <div id="sectorBars" style="padding: 4px 0;"></div>
+        <div class="chart-container" style="margin-top: 10px;">
+            <canvas id="sectorPieChart" height="200"></canvas>
+        </div>
+    </div>
+
+</div>
+
+<script>
+
+(function() {
+    const desks = [
+        { name: 'Equities Flow', var: 7.8, limit: 8.5 },
+        { name: 'Rates Trading', var: 4.2, limit: 6.0 },
+        { name: 'FX Options', var: 3.9, limit: 4.0 },
+        { name: 'Credit Trading', var: 1.6, limit: 3.0 },
+        { name: 'Commodities', var: 2.8, limit: 4.5 },
+        { name: 'Equity Derivatives', var: 5.1, limit: 5.5 },
+        { name: 'EM Rates', var: 1.8, limit: 2.5 },
+        { name: 'Macro Trading', var: 2.4, limit: 3.0 },
+    ];
+    const tbody = document.getElementById('utilisationTable');
+    desks.forEach(d => {
+        const pct = (d.var / d.limit * 100).toFixed(1);
+        let barClass = 'bar-green', statusClass = 'breach-ok', statusText = 'OK';
+        if (pct >= 95) { barClass = 'bar-red'; statusClass = 'breach-crit'; statusText = 'BREACH'; }
+        else if (pct >= 85) { barClass = 'bar-amber'; statusClass = 'breach-warn'; statusText = 'WARNING'; }
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${d.name}</td><td class="negative">${d.var.toFixed(1)}</td><td>${d.limit.toFixed(1)}</td><td>${pct}%</td>
+            <td><div class="bar-container"><div class="bar-fill ${barClass}" style="width:${Math.min(pct,100)}%;">${pct}%</div></div></td>
+            <td style="text-align:center;"><span class="breach-tag ${statusClass}">${statusText}</span></td>`;
+        tbody.appendChild(tr);
+    });
+})();
+
+(function() {
+    const scenarios = [
+        { name: '2008 Financial Crisis', val: -142.0, max: 150 },
+        { name: '2022 Rate Shock', val: -95.2, max: 150 },
+        { name: '2020 COVID Crash', val: -80.6, max: 150 },
+        { name: 'Taper Tantrum 2013', val: -64.2, max: 150 },
+        { name: 'Brexit 2016', val: -56.6, max: 150 },
+    ];
+    const container = document.getElementById('stressBars');
+    scenarios.forEach(s => {
+        const pct = (Math.abs(s.val) / s.max * 100).toFixed(0);
+        const intensity = Math.abs(s.val) / 150;
+        const r = Math.round(180 + 75 * intensity);
+        const g = Math.round(80 * (1 - intensity));
+        const b = Math.round(60 * (1 - intensity));
+        const div = document.createElement('div');
+        div.className = 'scenario-bar';
+        div.innerHTML = `<div class="scenario-label">${s.name}</div>
+            <div class="scenario-bar-track"><div class="scenario-bar-fill" style="width:${pct}%; background:linear-gradient(90deg, rgb(${r},${g},${b}), rgba(${r},${g},${b},0.6));">$${Math.abs(s.val).toFixed(0)}M</div></div>`;
+        container.appendChild(div);
+    });
+})();
+
+(function() {
+    const sectors = [
+        { name: 'Technology', pct: 22.4, color: '#42a5f5' },
+        { name: 'Financials', pct: 18.1, color: '#66bb6a' },
+        { name: 'Government', pct: 14.7, color: '#ab47bc' },
+        { name: 'Energy', pct: 11.3, color: '#ff7043' },
+        { name: 'Healthcare', pct: 8.9, color: '#26c6da' },
+        { name: 'Cons. Disc.', pct: 7.2, color: '#ffca28' },
+        { name: 'Industrials', pct: 5.8, color: '#78909c' },
+        { name: 'Materials', pct: 4.1, color: '#8d6e63' },
+        { name: 'Utilities', pct: 3.9, color: '#9ccc65' },
+        { name: 'Other', pct: 3.6, color: '#546e7a' },
+    ];
+    const container = document.getElementById('sectorBars');
+    sectors.forEach(s => {
+        const div = document.createElement('div');
+        div.className = 'concentration-row';
+        div.innerHTML = `<div class="concentration-label">${s.name}</div>
+            <div class="concentration-bar-track"><div class="concentration-bar-fill" style="width:${s.pct * 3.5}%; background:${s.color};"></div></div>
+            <div class="concentration-val">${s.pct}%</div>`;
+        container.appendChild(div);
+    });
+
+    const canvas = document.getElementById('sectorPieChart');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    const cx = W * 0.35, cy = H * 0.5, R = Math.min(cx, cy) - 10;
+    let startAngle = -Math.PI / 2;
+    sectors.forEach(s => {
+        const sliceAngle = (s.pct / 100) * 2 * Math.PI;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.arc(cx, cy, R, startAngle, startAngle + sliceAngle);
+        ctx.closePath();
+        ctx.fillStyle = s.color;
+        ctx.fill();
+        ctx.strokeStyle = '#111827';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        startAngle += sliceAngle;
+    });
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, R * 0.55, 0, 2 * Math.PI);
+    ctx.fillStyle = '#111827';
+    ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 14px Segoe UI';
+    ctx.textAlign = 'center';
+    ctx.fillText('$2.41B', cx, cy - 2);
+    ctx.font = '10px Segoe UI';
+    ctx.fillStyle = '#8892a4';
+    ctx.fillText('Total NAV', cx, cy + 14);
+
+    const legendX = W * 0.62;
+    let legendY = 16;
+    ctx.textAlign = 'left';
+    sectors.slice(0, 8).forEach(s => {
+        ctx.fillStyle = s.color;
+        ctx.fillRect(legendX, legendY, 10, 10);
+        ctx.fillStyle = '#b0bec5';
+        ctx.font = '10px Segoe UI';
+        ctx.fillText(`${s.name} (${s.pct}%)`, legendX + 14, legendY + 9);
+        legendY += 18;
+    });
+})();
+
+(function() {
+    const canvas = document.getElementById('varPieChart');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    const cx = W / 2, cy = H * 0.45, R = Math.min(cx, cy) - 15;
+    const data = [
+        { name: 'Equities', pct: 38.5, color: '#42a5f5' },
+        { name: 'Fixed Income', pct: 21.9, color: '#66bb6a' },
+        { name: 'FX', pct: 15.0, color: '#ffca28' },
+        { name: 'Commodities', pct: 12.3, color: '#ff7043' },
+        { name: 'Credit', pct: 7.5, color: '#ab47bc' },
+        { name: 'Rates', pct: 4.8, color: '#26c6da' },
+    ];
+    let startAngle = -Math.PI / 2;
+    data.forEach(d => {
+        const sliceAngle = (d.pct / 100) * 2 * Math.PI;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.arc(cx, cy, R, startAngle, startAngle + sliceAngle);
+        ctx.closePath();
+        ctx.fillStyle = d.color;
+        ctx.fill();
+        ctx.strokeStyle = '#111827';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        const midAngle = startAngle + sliceAngle / 2;
+        const lx = cx + Math.cos(midAngle) * R * 0.72;
+        const ly = cy + Math.sin(midAngle) * R * 0.72;
+        if (d.pct > 7) {
+            ctx.fillStyle = '#fff';
+            ctx.font = 'bold 10px Segoe UI';
+            ctx.textAlign = 'center';
+            ctx.fillText(d.pct + '%', lx, ly + 4);
+        }
+        startAngle += sliceAngle;
+    });
+    ctx.beginPath();
+    ctx.arc(cx, cy, R * 0.45, 0, 2 * Math.PI);
+    ctx.fillStyle = '#111827';
+    ctx.fill();
+    ctx.fillStyle = '#ff5252';
+    ctx.font = 'bold 14px Segoe UI';
+    ctx.textAlign = 'center';
+    ctx.fillText('$18.7M', cx, cy - 2);
+    ctx.font = '9px Segoe UI';
+    ctx.fillStyle = '#8892a4';
+    ctx.fillText('VaR 95%', cx, cy + 12);
+
+    let lx = 10, ly = H - 35;
+    ctx.textAlign = 'left';
+    data.forEach((d, i) => {
+        ctx.fillStyle = d.color;
+        ctx.fillRect(lx, ly, 9, 9);
+        ctx.fillStyle = '#b0bec5';
+        ctx.font = '10px Segoe UI';
+        ctx.fillText(d.name, lx + 12, ly + 8);
+        lx += ctx.measureText(d.name).width + 22;
+        if (lx > W - 60) { lx = 10; ly += 16; }
+    });
+})();
+
+(function() {
+    const canvas = document.getElementById('currencyChart');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    const data = [
+        { ccy: 'USD', val: 28.4 },
+        { ccy: 'EUR', val: 8.7 },
+        { ccy: 'JPY', val: 6.1 },
+        { ccy: 'CHF', val: 2.8 },
+        { ccy: 'GBP', val: -3.2 },
+    ];
+    const maxVal = 35;
+    const barW = 30, gap = (W - data.length * barW) / (data.length + 1);
+    const baseline = H * 0.55;
+    const scale = (H * 0.4) / maxVal;
+
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 0.5;
+    for (let v = -10; v <= 30; v += 10) {
+        const y = baseline - v * scale;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(W, y);
+        ctx.stroke();
+        ctx.fillStyle = '#546e7a';
+        ctx.font = '9px Segoe UI';
+        ctx.textAlign = 'right';
+        ctx.fillText(v + 'M', 28, y + 3);
+    }
+
+    ctx.strokeStyle = '#455a64';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(30, baseline);
+    ctx.lineTo(W, baseline);
+    ctx.stroke();
+
+    data.forEach((d, i) => {
+        const x = 35 + gap + i * (barW + gap);
+        const barH = Math.abs(d.val) * scale;
+        const y = d.val >= 0 ? baseline - barH : baseline;
+        ctx.fillStyle = d.val >= 0 ? '#4caf50' : '#f44336';
+        ctx.fillRect(x, y, barW, barH);
+        ctx.fillStyle = '#b0bec5';
+        ctx.font = 'bold 10px Segoe UI';
+        ctx.textAlign = 'center';
+        ctx.fillText(d.ccy, x + barW / 2, H - 4);
+        ctx.fillStyle = d.val >= 0 ? '#69f0ae' : '#ff5252';
+        ctx.font = '9px Segoe UI';
+        const labelY = d.val >= 0 ? y - 4 : y + barH + 11;
+        ctx.fillText((d.val > 0 ? '+' : '') + d.val.toFixed(1), x + barW / 2, labelY);
+    });
+})();
+
+(function() {
+    const canvas = document.getElementById('varChart');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width = canvas.parentElement.clientWidth;
+    const H = canvas.height;
+    const pad = { top: 20, right: 20, bottom: 30, left: 50 };
+    const plotW = W - pad.left - pad.right;
+    const plotH = H - pad.top - pad.bottom;
+
+    const days = 30;
+    const dates = [];
+    const var95 = [], var99 = [], pnl = [];
+    const exceptions = [];
+    const baseDate = new Date(2024, 11, 19);
+
+    for (let i = 0; i < days; i++) {
+        const d = new Date(baseDate);
+        d.setDate(d.getDate() - (days - 1 - i));
+        dates.push((d.getMonth()+1) + '/' + d.getDate());
+
+        const v95 = -(16 + Math.sin(i * 0.3) * 3 + Math.random() * 2);
+        const v99 = v95 * (1.35 + Math.random() * 0.15);
+        var95.push(v95);
+        var99.push(v99);
+
+        let p = (Math.random() - 0.48) * 30;
+
+        if (i === 7) p = -21.4;
+        if (i === 15) p = -19.8;
+        if (i === 22) p = -23.1;
+        if (i === 27) p = -20.5;
+        pnl.push(p);
+
+        if (p < v95[i]) exceptions.push(i);
+    }
+
+    const allVals = [...var99, ...pnl, 15];
+    const minY = Math.min(...allVals) - 5;
+    const maxY = Math.max(...allVals) + 5;
+
+    function toX(i) { return pad.left + (i / (days - 1)) * plotW; }
+    function toY(v) { return pad.top + (1 - (v - minY) / (maxY - minY)) * plotH; }
+
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 0.5;
+    ctx.fillStyle = '#546e7a';
+    ctx.font = '9px Segoe UI';
+    ctx.textAlign = 'right';
+    for (let v = Math.ceil(minY / 10) * 10; v <= maxY; v += 10) {
+        const y = toY(v);
+        ctx.beginPath();
+        ctx.moveTo(pad.left, y);
+        ctx.lineTo(W - pad.right, y);
+        ctx.stroke();
+        ctx.fillText(v.toFixed(0), pad.left - 5, y + 3);
+    }
+
+    ctx.strokeStyle = '#455a64';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(pad.left, toY(0));
+    ctx.lineTo(W - pad.right, toY(0));
+    ctx.stroke();
+
+    ctx.fillStyle = '#546e7a';
+    ctx.font = '9px Segoe UI';
+    ctx.textAlign = 'center';
+    for (let i = 0; i < days; i += 3) {
+        ctx.fillText(dates[i], toX(i), H - 8);
+    }
+
+    ctx.beginPath();
+    for (let i = 0; i < days; i++) {
+        const x = toX(i), y = toY(var99[i]);
+        i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = '#ff8a80';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 3]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.beginPath();
+    for (let i = 0; i < days; i++) {
+        const x = toX(i), y = toY(var95[i]);
+        i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = '#ff5252';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.beginPath();
+    for (let i = 0; i < days; i++) ctx.lineTo(toX(i), toY(var95[i]));
+    ctx.lineTo(toX(days - 1), toY(minY));
+    ctx.lineTo(toX(0), toY(minY));
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(255,82,82,0.05)';
+    ctx.fill();
+
+    for (let i = 0; i < days; i++) {
+        const x = toX(i);
+        const y0 = toY(0);
+        const yp = toY(pnl[i]);
+        const barWidth = plotW / days * 0.6;
+        ctx.fillStyle = pnl[i] >= 0 ? 'rgba(66,165,245,0.6)' : 'rgba(66,165,245,0.4)';
+        if (exceptions.includes(i)) ctx.fillStyle = 'rgba(255,214,0,0.7)';
+        ctx.fillRect(x - barWidth / 2, Math.min(y0, yp), barWidth, Math.abs(yp - y0));
+    }
+
+    exceptions.forEach(i => {
+        const x = toX(i), y = toY(pnl[i]);
+        ctx.beginPath();
+        ctx.arc(x, y - 8, 5, 0, 2 * Math.PI);
+        ctx.fillStyle = '#ffd600';
+        ctx.fill();
+        ctx.strokeStyle = '#111827';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.fillStyle = '#000';
+        ctx.font = 'bold 8px Segoe UI';
+        ctx.textAlign = 'center';
+        ctx.fillText('!', x, y - 5);
+    });
+
+    ctx.save();
+    ctx.translate(12, pad.top + plotH / 2);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillStyle = '#78909c';
+    ctx.font = '10px Segoe UI';
+    ctx.textAlign = 'center';
+    ctx.fillText('P&L / VaR ($M)', 0, 0);
+    ctx.restore();
+})();
+</script>
+
+</body>
+</html>

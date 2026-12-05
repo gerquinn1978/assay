@@ -1,0 +1,438 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Market Risk Dashboard — Trading Desk</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:'Segoe UI',system-ui,-apple-system,Helvetica,Arial,sans-serif;font-size:11px;color:#1a1a1a;background:#fff;line-height:1.4;overflow:hidden;height:100vh}
+.dashboard{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;grid-template-rows:auto auto auto auto auto;gap:0;padding:8px 12px 4px 12px;height:100vh;max-height:100vh}
+.header{grid-column:1/-1;display:flex;justify-content:space-between;align-items:baseline;border-bottom:1.5px solid #1a1a1a;padding-bottom:3px;margin-bottom:2px}
+.header h1{font-size:14px;font-weight:600;letter-spacing:-0.3px}
+.header .meta{font-size:10px;color:#666}
+.section-title{font-size:10.5px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:#444;margin-bottom:3px;margin-top:4px}
+
+
+table{width:100%;border-collapse:collapse;font-size:10px}
+table thead th{border-top:1.5px solid #1a1a1a;border-bottom:1px solid #999;padding:2px 4px;font-weight:600;text-align:left;white-space:nowrap}
+table thead th.num{text-align:right}
+table tbody td{padding:1.5px 4px;border:none;white-space:nowrap}
+table tbody tr:nth-child(even){background:#f7f7f7}
+table tbody tr:last-child td{border-bottom:1.5px solid #1a1a1a}
+td.num{text-align:right;font-variant-numeric:tabular-nums}
+td.name{text-align:left}
+
+
+.breach{color:#c0392b;font-weight:700}
+.warning{color:#d4850a;font-weight:700}
+.ok{color:#1a1a1a}
+.negative{color:#c0392b}
+.positive{color:#1a7a3a}
+.breach-bg{background:#fde8e8 !important}
+.warning-bg{background:#fef3e0 !important}
+
+
+.bullet-wrap{width:100%;height:12px;position:relative;background:#e8e8e8}
+.bullet-range-1{position:absolute;height:100%;background:#d4d4d4;left:0}
+.bullet-range-2{position:absolute;height:100%;background:#c0c0c0;left:0}
+.bullet-actual{position:absolute;height:6px;top:3px;background:#1a1a1a;left:0}
+.bullet-limit{position:absolute;height:12px;width:2px;background:#c0392b;top:0}
+
+
+.sparkline-container{display:inline-block;vertical-align:middle}
+svg.sparkline{overflow:visible}
+svg.sparkline .line{fill:none;stroke:#555;stroke-width:1}
+svg.sparkline .dot-breach{fill:#c0392b}
+
+
+.panel{padding:2px 6px 2px 0}
+.p-summary{grid-column:1/3;grid-row:2}
+.p-var{grid-column:3/5;grid-row:2}
+.p-greeks{grid-column:1/3;grid-row:3}
+.p-stress{grid-column:3/5;grid-row:3}
+.p-timeseries{grid-column:1/3;grid-row:4}
+.p-concentration{grid-column:3/5;grid-row:4}
+.p-limits{grid-column:1/3;grid-row:5}
+.p-delta-ccy{grid-column:3/4;grid-row:5}
+.p-sector{grid-column:4/5;grid-row:5}
+
+
+.chart-area{position:relative}
+svg.chart{display:block}
+svg.chart text{font-family:'Segoe UI',system-ui,sans-serif;font-size:9px;fill:#555}
+svg.chart .axis-line{stroke:#999;stroke-width:0.75}
+svg.chart .grid-line{stroke:#e0e0e0;stroke-width:0.5}
+svg.chart .var-line{fill:none;stroke:#888;stroke-width:1.2;stroke-dasharray:3,2}
+svg.chart .var-neg-line{fill:none;stroke:#888;stroke-width:1.2;stroke-dasharray:3,2}
+svg.chart .pnl-bar-pos{fill:#6aaa6a}
+svg.chart .pnl-bar-neg{fill:#c0392b}
+svg.chart .breach-marker{fill:#c0392b}
+
+.inline-spark{display:inline-block;width:50px;height:12px;vertical-align:middle;margin-left:2px}
+.footnote{font-size:8.5px;color:#888;margin-top:1px}
+</style>
+</head>
+<body>
+<div class="dashboard">
+<div class="header">
+<h1>Market Risk Dashboard</h1>
+<span class="meta">As of 14-Jun-2025 16:30 UTC &nbsp;|&nbsp; COB T+0 &nbsp;|&nbsp; All figures USD &nbsp;|&nbsp; <span class="breach">2 limit breaches</span></span>
+</div>
+
+
+<div class="panel p-summary">
+<div class="section-title">Portfolio Summary</div>
+<table>
+<thead>
+<tr><th>Asset Class</th><th class="num">Market Value ($M)</th><th class="num">Weight</th><th class="num">1d P&L ($M)</th><th>30d Trend</th></tr>
+</thead>
+<tbody id="summary-table"></tbody>
+</table>
+</div>
+
+
+<div class="panel p-var">
+<div class="section-title">Value at Risk &amp; Expected Shortfall (1-day, $M)</div>
+<table>
+<thead>
+<tr><th>Asset Class</th><th class="num">VaR 95%</th><th class="num">VaR 99%</th><th class="num">ES 99%</th><th class="num">VaR Δ1d</th></tr>
+</thead>
+<tbody id="var-table"></tbody>
+</table>
+</div>
+
+
+<div class="panel p-greeks">
+<div class="section-title">Greeks Exposure ($M unless noted)</div>
+<table>
+<thead>
+<tr><th>Asset Class</th><th class="num">Delta</th><th class="num">Gamma /1%</th><th class="num">Vega /1vol</th><th class="num">Theta /day</th></tr>
+</thead>
+<tbody id="greeks-table"></tbody>
+</table>
+</div>
+
+
+<div class="panel p-stress">
+<div class="section-title">Stress Test P&L Impact ($M)</div>
+<table>
+<thead>
+<tr><th>Scenario</th><th class="num">Equities</th><th class="num">FI</th><th class="num">FX</th><th class="num">Cmdty</th><th class="num">Credit</th><th class="num">Rates</th><th class="num" style="font-weight:700">Total</th></tr>
+</thead>
+<tbody id="stress-table"></tbody>
+</table>
+</div>
+
+
+<div class="panel p-timeseries">
+<div class="section-title">30-Day Rolling VaR (95%) vs Actual P&L &nbsp;<span style="font-weight:400;font-size:9px;color:#888">● breach exceptions marked</span></div>
+<div class="chart-area" id="timeseries-chart"></div>
+</div>
+
+
+<div class="panel p-concentration">
+<div class="section-title">Top 10 Single-Name Exposures</div>
+<table>
+<thead>
+<tr><th>#</th><th>Name</th><th class="num">Exposure ($M)</th><th class="num">% Portfolio</th><th class="num">Δ1d</th></tr>
+</thead>
+<tbody id="topnames-table"></tbody>
+</table>
+</div>
+
+
+<div class="panel p-limits">
+<div class="section-title">VaR Limit Utilisation by Desk</div>
+<table>
+<thead>
+<tr><th style="width:90px">Desk</th><th class="num" style="width:55px">VaR ($M)</th><th class="num" style="width:55px">Limit ($M)</th><th class="num" style="width:45px">Util %</th><th>Utilisation</th></tr>
+</thead>
+<tbody id="limits-table"></tbody>
+</table>
+<div class="footnote">Bullet graph: dark bar = actual VaR; red marker = limit; grey bands = 50% / 75% / 100% of limit</div>
+</div>
+
+
+<div class="panel p-delta-ccy">
+<div class="section-title">Net Delta by Currency ($M)</div>
+<table>
+<thead>
+<tr><th>Currency</th><th class="num">Net Delta</th><th>Bar</th></tr>
+</thead>
+<tbody id="delta-ccy-table"></tbody>
+</table>
+</div>
+
+
+<div class="panel p-sector">
+<div class="section-title">Sector Concentration</div>
+<table>
+<thead>
+<tr><th>Sector</th><th class="num">%</th><th>Bar</th></tr>
+</thead>
+<tbody id="sector-table"></tbody>
+</table>
+</div>
+</div>
+
+<script>
+
+const assetClasses = [
+{name:'Equities',mv:892,weight:'37.2%',pnl:-3.2,var95:18.4,var99:28.1,es99:35.7,varD:1.2,
+delta:892,gamma:4.2,vega:12.8,theta:-2.1,
+trend:[0,2,-1,3,1,-2,4,2,-3,1,0,2,-1,3,-2,1,0,-1,2,-3,1,2,0,-1,3,1,-2,0,1,-3]},
+{name:'Fixed Income',mv:624,weight:'26.0%',pnl:1.8,var95:12.1,var99:18.6,es99:24.2,varD:-0.8,
+delta:58,gamma:0.8,vega:3.2,theta:-0.6,
+trend:[1,0,2,1,-1,0,1,2,0,-1,1,0,2,1,0,-1,1,0,1,2,0,1,-1,0,1,2,1,0,2,1]},
+{name:'FX',mv:312,weight:'13.0%',pnl:-0.9,var95:8.7,var99:13.4,es99:17.1,varD:0.4,
+delta:312,gamma:1.1,vega:6.4,theta:-0.9,
+trend:[0,-1,1,0,2,-1,0,1,-2,0,1,-1,0,2,-1,0,1,-1,0,2,-1,0,1,0,-1,0,1,-1,0,-1]},
+{name:'Commodities',mv:216,weight:'9.0%',pnl:2.4,var95:9.2,var99:14.1,es99:18.3,varD:0.6,
+delta:216,gamma:2.1,vega:8.6,theta:-1.4,
+trend:[2,1,0,3,2,1,0,-1,2,1,3,2,1,0,2,1,3,2,1,0,2,3,1,2,0,1,2,3,2,2]},
+{name:'Credit',mv:228,weight:'9.5%',pnl:-1.1,var95:7.8,var99:12.0,es99:15.6,varD:0.3,
+delta:42,gamma:0.3,vega:2.1,theta:-0.3,
+trend:[0,-1,0,1,0,-1,-2,0,1,0,-1,0,1,-1,0,1,0,-1,0,1,-1,-2,0,1,0,-1,0,1,-1,0]},
+{name:'Rates',mv:127,weight:'5.3%',pnl:0.6,var95:5.4,var99:8.3,es99:10.8,varD:-0.2,
+delta:18,gamma:0.4,vega:1.8,theta:-0.2,
+trend:[0,1,0,1,0,1,0,-1,0,1,0,1,0,0,1,0,1,0,0,1,0,1,0,1,0,0,1,0,1,0]}
+];
+
+const totalMV = 2399;
+
+const stressScenarios = [
+{name:'2008 Financial Crisis',eq:-142,fi:18,fx:-34,cm:-52,cr:-68,ra:12},
+{name:'2020 COVID Crash',eq:-118,fi:24,fx:-28,cm:-44,cr:-56,ra:8},
+{name:'2022 Rate Shock',eq:-64,fi:-82,fx:-18,cm:-12,cr:-38,ra:-72},
+{name:'Brexit Referendum',eq:-38,fi:-14,fx:-42,cm:-8,cr:-22,ra:-18},
+{name:'2013 Taper Tantrum',eq:-28,fi:-48,fx:-22,cm:-6,cr:-32,ra:-44}
+];
+
+const desks = [
+{name:'Eq Flow',var:14.2,limit:16.0},
+{name:'Eq Exotics',var:8.8,limit:9.0},
+{name:'Rates Prop',var:5.4,limit:6.0},
+{name:'FX Options',var:7.1,limit:8.5},
+{name:'Credit Trdg',var:6.2,limit:6.5},
+{name:'Cmdty Desk',var:9.2,limit:10.0},
+{name:'Macro Fund',var:4.8,limit:5.0},
+{name:'EM Rates',var:3.1,limit:4.0}
+];
+
+const topNames = [
+{name:'Apple Inc',exp:86,pct:'3.58%',d:2.1},
+{name:'US Treasury 10Y',exp:74,pct:'3.08%',d:-0.4},
+{name:'Microsoft Corp',exp:68,pct:'2.83%',d:1.8},
+{name:'JPMorgan Chase',exp:52,pct:'2.17%',d:-0.6},
+{name:'Brent Crude Fut',exp:48,pct:'2.00%',d:3.2},
+{name:'EUR/USD Fwd',exp:44,pct:'1.83%',d:-1.1},
+{name:'Amazon.com',exp:42,pct:'1.75%',d:0.8},
+{name:'Bund 10Y Fut',exp:38,pct:'1.58%',d:0.2},
+{name:'Goldman Sachs',exp:36,pct:'1.50%',d:-0.3},
+{name:'Gold Spot',exp:34,pct:'1.42%',d:1.4}
+];
+
+const deltaCcy = [
+{ccy:'USD',delta:824},
+{ccy:'EUR',delta:-186},
+{ccy:'GBP',delta:92},
+{ccy:'JPY',delta:-142},
+{ccy:'CHF',delta:48}
+];
+
+const sectors = [
+{name:'Technology',pct:18.2},
+{name:'Financials',pct:14.8},
+{name:'Energy',pct:11.4},
+{name:'Healthcare',pct:9.6},
+{name:'Industrials',pct:8.2},
+{name:'Cons Disc',pct:7.4},
+{name:'Govt Bonds',pct:14.1},
+{name:'Corp Bonds',pct:9.8},
+{name:'Other',pct:6.5}
+];
+
+const pnlData = [-8.2,-2.1,5.4,-12.6,3.8,7.2,-4.1,-18.4,6.8,2.3,-9.7,4.5,-1.2,8.6,-6.3,3.1,-14.2,5.7,-3.4,11.2,-7.8,2.6,-5.1,9.4,-2.8,4.2,-11.3,6.1,-3.2,1.8];
+const var95Data = [14.8,14.6,15.1,15.8,15.2,14.9,15.4,16.2,15.8,15.3,15.9,15.5,15.1,14.8,15.3,15.0,15.6,15.2,14.9,15.4,15.8,15.3,15.6,15.1,14.8,15.2,15.7,15.3,15.0,14.8];
+
+
+function fmt(v,dec=1){return v.toFixed(dec);}
+function fmtSigned(v,dec=1){return (v>=0?'+':'')+v.toFixed(dec);}
+function colorClass(v){return v<0?'negative':v>0?'positive':'ok';}
+
+function makeSparklineSVG(data,w=50,h=12){
+const min=Math.min(...data),max=Math.max(...data);
+const range=max-min||1;
+const points=data.map((v,i)=>{
+const x=(i/(data.length-1))*w;
+const y=h-((v-min)/range)*h;
+return `${x.toFixed(1)},${y.toFixed(1)}`;
+}).join(' ');
+return `<svg class="sparkline" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><polyline class="line" points="${points}"/></svg>`;
+}
+
+(function(){
+const tb=document.getElementById('summary-table');
+let html='';
+assetClasses.forEach(a=>{
+const pnlCls=colorClass(a.pnl);
+const spark=makeSparklineSVG(a.trend);
+html+=`<tr><td class="name">${a.name}</td><td class="num">${fmt(a.mv,0)}</td><td class="num">${a.weight}</td><td class="num ${pnlCls}">${fmtSigned(a.pnl)}</td><td>${spark}</td></tr>`;
+});
+html+=`<tr style="font-weight:600"><td class="name">Total</td><td class="num">${fmt(totalMV,0)}</td><td class="num">100.0%</td><td class="num ${colorClass(-0.4)}">${fmtSigned(-0.4)}</td><td></td></tr>`;
+tb.innerHTML=html;
+})();
+
+(function(){
+const tb=document.getElementById('var-table');
+let html='';
+let t95=0,t99=0,tes=0,td=0;
+assetClasses.forEach(a=>{
+t95+=a.var95;t99+=a.var99;tes+=a.es99;td+=a.varD;
+const dCls=colorClass(a.varD);
+html+=`<tr><td class="name">${a.name}</td><td class="num">${fmt(a.var95)}</td><td class="num">${fmt(a.var99)}</td><td class="num">${fmt(a.es99)}</td><td class="num ${dCls}">${fmtSigned(a.varD)}</td></tr>`;
+});
+
+const divBenefit=0.72;
+html+=`<tr style="font-weight:600"><td class="name">Total (divrsfd)</td><td class="num">${fmt(t95*divBenefit)}</td><td class="num">${fmt(t99*divBenefit)}</td><td class="num">${fmt(tes*divBenefit)}</td><td class="num ${colorClass(td*divBenefit)}">${fmtSigned(td*divBenefit)}</td></tr>`;
+tb.innerHTML=html;
+})();
+
+(function(){
+const tb=document.getElementById('greeks-table');
+let html='';
+let tD=0,tG=0,tV=0,tT=0;
+assetClasses.forEach(a=>{
+tD+=a.delta;tG+=a.gamma;tV+=a.vega;tT+=a.theta;
+html+=`<tr><td class="name">${a.name}</td><td class="num">${fmt(a.delta,0)}</td><td class="num">${fmt(a.gamma)}</td><td class="num">${fmt(a.vega)}</td><td class="num ${colorClass(a.theta)}">${fmtSigned(a.theta)}</td></tr>`;
+});
+html+=`<tr style="font-weight:600"><td class="name">Total</td><td class="num">${fmt(tD,0)}</td><td class="num">${fmt(tG)}</td><td class="num">${fmt(tV)}</td><td class="num ${colorClass(tT)}">${fmtSigned(tT)}</td></tr>`;
+tb.innerHTML=html;
+})();
+
+(function(){
+const tb=document.getElementById('stress-table');
+let html='';
+stressScenarios.forEach(s=>{
+const total=s.eq+s.fi+s.fx+s.cm+s.cr+s.ra;
+const c=v=>`class="num ${colorClass(v)}"`;
+html+=`<tr><td class="name" style="font-size:9.5px">${s.name}</td><td ${c(s.eq)}>${fmtSigned(s.eq,0)}</td><td ${c(s.fi)}>${fmtSigned(s.fi,0)}</td><td ${c(s.fx)}>${fmtSigned(s.fx,0)}</td><td ${c(s.cm)}>${fmtSigned(s.cm,0)}</td><td ${c(s.cr)}>${fmtSigned(s.cr,0)}</td><td ${c(s.ra)}>${fmtSigned(s.ra,0)}</td><td class="num ${colorClass(total)}" style="font-weight:700">${fmtSigned(total,0)}</td></tr>`;
+});
+tb.innerHTML=html;
+})();
+
+(function(){
+const tb=document.getElementById('limits-table');
+let html='';
+desks.forEach(d=>{
+const util=(d.var/d.limit*100);
+let cls='ok', rowCls='';
+if(util>=95){cls='breach';rowCls='breach-bg';}
+else if(util>=90){cls='warning';rowCls='warning-bg';}
+const maxW=d.limit*1.1;
+const pct50=(d.limit*0.5/maxW)*100;
+const pct75=(d.limit*0.75/maxW)*100;
+const pctLimit=(d.limit/maxW)*100;
+const pctActual=(d.var/maxW)*100;
+html+=`<tr class="${rowCls}"><td class="name">${d.name}</td><td class="num">${fmt(d.var)}</td><td class="num">${fmt(d.limit)}</td><td class="num ${cls}">${fmt(util,0)}%</td>
+<td><div class="bullet-wrap"><div class="bullet-range-1" style="width:${pct75}%"></div><div class="bullet-range-2" style="width:${pct50}%"></div><div class="bullet-actual" style="width:${pctActual}%"></div><div class="bullet-limit" style="left:${pctLimit}%"></div></div></td></tr>`;
+});
+tb.innerHTML=html;
+})();
+
+(function(){
+const tb=document.getElementById('topnames-table');
+let html='';
+topNames.forEach((n,i)=>{
+const dCls=colorClass(n.d);
+html+=`<tr><td class="num">${i+1}</td><td class="name">${n.name}</td><td class="num">${fmt(n.exp,0)}</td><td class="num">${n.pct}</td><td class="num ${dCls}">${fmtSigned(n.d)}</td></tr>`;
+});
+tb.innerHTML=html;
+})();
+
+(function(){
+const tb=document.getElementById('delta-ccy-table');
+let html='';
+const maxAbs=Math.max(...deltaCcy.map(d=>Math.abs(d.delta)));
+deltaCcy.forEach(d=>{
+const cls=colorClass(d.delta);
+const barW=Math.abs(d.delta)/maxAbs*60;
+const isNeg=d.delta<0;
+const barColor=isNeg?'#c0392b':'#6aaa6a';
+const barSvg=`<svg width="80" height="10"><rect x="${isNeg?40-barW:40}" y="1" width="${barW}" height="8" fill="${barColor}"/><line x1="40" y1="0" x2="40" y2="10" stroke="#999" stroke-width="0.5"/></svg>`;
+html+=`<tr><td class="name">${d.ccy}</td><td class="num ${cls}">${fmtSigned(d.delta,0)}</td><td>${barSvg}</td></tr>`;
+});
+tb.innerHTML=html;
+})();
+
+(function(){
+const tb=document.getElementById('sector-table');
+let html='';
+sectors.forEach(s=>{
+const barW=s.pct/20*80;
+html+=`<tr><td class="name">${s.name}</td><td class="num">${fmt(s.pct)}</td><td><svg width="85" height="10"><rect x="0" y="1" width="${barW}" height="8" fill="#888"/></svg></td></tr>`;
+});
+tb.innerHTML=html;
+})();
+
+(function(){
+const container=document.getElementById('timeseries-chart');
+const W=560,H=100,ml=36,mr=8,mt=8,mb=16;
+const pw=W-ml-mr,ph=H-mt-mb;
+const allVals=[...pnlData,...var95Data.map(v=>-v),...var95Data];
+const minV=Math.min(...allVals)-2;
+const maxV=Math.max(...allVals)+2;
+const range=maxV-minV;
+const yScale=v=>mt+ph-((v-minV)/range)*ph;
+const xScale=i=>ml+(i/(pnlData.length-1))*pw;
+
+let svg=`<svg class="chart" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`;
+
+[-15,-10,-5,0,5,10,15].forEach(v=>{
+if(v>=minV&&v<=maxV){
+const y=yScale(v);
+svg+=`<line class="grid-line" x1="${ml}" y1="${y}" x2="${W-mr}" y2="${y}"/>`;
+svg+=`<text x="${ml-3}" y="${y+3}" text-anchor="end">${v}</text>`;
+}
+});
+
+const y0=yScale(0);
+svg+=`<line class="axis-line" x1="${ml}" y1="${y0}" x2="${W-mr}" y2="${y0}"/>`;
+
+let varTopPts='',varBotPts='';
+for(let i=0;i<var95Data.length;i++){
+const x=xScale(i);
+varTopPts+=`${x.toFixed(1)},${yScale(var95Data[i]).toFixed(1)} `;
+varBotPts+=`${x.toFixed(1)},${yScale(-var95Data[i]).toFixed(1)} `;
+}
+svg+=`<polyline class="var-line" points="${varTopPts}"/>`;
+svg+=`<polyline class="var-neg-line" points="${varBotPts}"/>`;
+
+const barW=pw/pnlData.length*0.65;
+pnlData.forEach((v,i)=>{
+const x=xScale(i)-barW/2;
+const barCls=v>=0?'pnl-bar-pos':'pnl-bar-neg';
+const y1=v>=0?yScale(v):y0;
+const h=Math.abs(yScale(v)-y0);
+svg+=`<rect class="${barCls}" x="${x.toFixed(1)}" y="${y1.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}"/>`;
+
+if(v<0&&Math.abs(v)>var95Data[i]){
+svg+=`<circle class="breach-marker" cx="${xScale(i).toFixed(1)}" cy="${(yScale(v)-4).toFixed(1)}" r="2.5"/>`;
+}
+});
+
+for(let i=0;i<30;i+=5){
+const dayLabel='D-'+(29-i);
+svg+=`<text x="${xScale(i).toFixed(1)}" y="${H-2}" text-anchor="middle">${dayLabel}</text>`;
+}
+
+svg+=`<text x="${ml+4}" y="${mt+6}" style="font-size:8px;fill:#888">VaR 95% envelope (dashed) | P&L bars | ● VaR breach</text>`;
+
+svg+=`</svg>`;
+container.innerHTML=svg;
+})();
+</script>
+</body>
+</html>

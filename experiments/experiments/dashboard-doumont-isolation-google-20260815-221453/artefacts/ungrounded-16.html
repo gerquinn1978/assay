@@ -1,0 +1,532 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Trading Desk Market Risk Dashboard</title>
+    <style>
+        :root {
+            --bg-dark: #0a0e17;
+            --panel-bg: #151a25;
+            --border: #2a3143;
+            --text-main: #e2e8f0;
+            --text-muted: #94a3b8;
+            --green: #10b981;
+            --red: #ef4444;
+            --yellow: #f59e0b;
+            --blue: #3b82f6;
+            --purple: #8b5cf6;
+            --cyan: #06b6d4;
+            --orange: #f97316;
+            --font-main: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+
+        body {
+            background-color: var(--bg-dark);
+            color: var(--text-main);
+            font-family: var(--font-main);
+            font-size: 13px;
+            padding: 16px;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        h1, h2, h3 { color: #ffffff; font-weight: 600; }
+        h1 { font-size: 20px; margin-bottom: 4px; }
+        h2 { font-size: 14px; text-transform: uppercase; letter-spacing: 0.05em; border-bottom: 1px solid var(--border); padding-bottom: 8px; margin-bottom: 12px; color: var(--text-muted); }
+
+        .header { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 20px; padding: 16px; background: var(--panel-bg); border-radius: 6px; border: 1px solid var(--border); }
+        .header-stats { display: flex; gap: 32px; }
+        .stat-block { display: flex; flex-direction: column; }
+        .stat-label { font-size: 11px; color: var(--text-muted); text-transform: uppercase; margin-bottom: 4px; }
+        .stat-value { font-size: 24px; font-weight: bold; font-family: var(--font-mono); }
+        .status-badge { padding: 4px 8px; border-radius: 4px; font-weight: bold; font-size: 12px; background: rgba(239, 68, 68, 0.2); color: var(--red); border: 1px solid var(--red); }
+
+        .dashboard-grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 16px; }
+        
+        .panel { background: var(--panel-bg); border-radius: 6px; padding: 16px; border: 1px solid var(--border); overflow: hidden; }
+        
+        .col-span-12 { grid-column: span 12; }
+        .col-span-8 { grid-column: span 8; }
+        .col-span-7 { grid-column: span 7; }
+        .col-span-6 { grid-column: span 6; }
+        .col-span-5 { grid-column: span 5; }
+        .col-span-4 { grid-column: span 4; }
+
+        table { width: 100%; border-collapse: collapse; }
+        th, td { padding: 8px 4px; text-align: right; border-bottom: 1px solid var(--border); font-family: var(--font-mono); font-size: 12px; }
+        th { text-align: right; font-family: var(--font-main); color: var(--text-muted); font-weight: normal; font-size: 11px; text-transform: uppercase; }
+        th.text-left, td.text-left { text-align: left; }
+        th.text-center, td.text-center { text-align: center; }
+        tbody tr:last-child td { border-bottom: none; }
+        tbody tr:hover { background-color: rgba(255,255,255,0.02); }
+
+        .pos { color: var(--green); }
+        .neg { color: var(--red); }
+        .warn { color: var(--yellow); }
+
+        .bar-container { width: 100px; background: #2a3143; height: 6px; border-radius: 3px; display: inline-block; vertical-align: middle; margin-left: 8px; position: relative; }
+        .bar-fill { height: 100%; border-radius: 3px; position: absolute; top: 0; left: 0; }
+        .bar-normal { background: var(--blue); }
+        .bar-warn { background: var(--yellow); }
+        .bar-breach { background: var(--red); }
+
+        .heat-cell { color: #fff; font-weight: 500; }
+        
+        .chart-container { position: relative; height: 220px; width: 100%; margin-top: 10px; }
+        canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+
+        .flex-row { display: flex; align-items: center; justify-content: space-between; gap: 16px;}
+        
+        .pie-container { display: flex; align-items: center; justify-content: center; gap: 24px; margin-top: 16px; }
+        .pie-chart { width: 120px; height: 120px; border-radius: 50%; background: conic-gradient( var(--blue) 0% 30%, var(--purple) 30% 55%, var(--cyan) 55% 75%, var(--green) 75% 90%, var(--yellow) 90% 100% ); box-shadow: 0 0 10px rgba(0,0,0,0.5); }
+        .pie-legend { display: flex; flex-direction: column; gap: 8px; font-size: 12px; }
+        .legend-item { display: flex; align-items: center; gap: 8px; }
+        .legend-color { width: 12px; height: 12px; border-radius: 2px; }
+
+        .mini-badge { padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: bold; font-family: var(--font-main); letter-spacing: 0.5px;}
+        .bg-red { background: var(--red); color: white; }
+        .bg-yellow { background: var(--yellow); color: #000; }
+    </style>
+</head>
+<body>
+
+    <div class="header">
+        <div>
+            <h1>Global Markets Trading - Risk Dashboard</h1>
+            <div style="color: var(--text-muted); font-size: 12px; margin-top: 4px;">As of Close: 2023-10-26 | Base Ccy: USD</div>
+        </div>
+        <div class="header-stats">
+            <div class="stat-block">
+                <span class="stat-label">Total Portfolio Value</span>
+                <span class="stat-value">$2.40B</span>
+            </div>
+            <div class="stat-block">
+                <span class="stat-label">Firmwide VaR (1D, 99%)</span>
+                <span class="stat-value">$42.50M</span>
+            </div>
+            <div class="stat-block">
+                <span class="stat-label">Firmwide ES (1D, 99%)</span>
+                <span class="stat-value">$55.20M</span>
+            </div>
+            <div class="stat-block" style="align-items: flex-end; justify-content: center;">
+                <div class="status-badge">LIMIT BREACH DETECTED</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="dashboard-grid">
+
+        
+        <div class="panel col-span-12">
+            <h2>Risk Metrics & Utilization by Desk</h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th class="text-left">Asset Class</th>
+                        <th>PV ($M)</th>
+                        <th>VaR 95% ($M)</th>
+                        <th>VaR 99% ($M)</th>
+                        <th>ES 99% ($M)</th>
+                        <th>VaR Limit ($M)</th>
+                        <th class="text-left" style="padding-left: 20px;">Limit Utilization</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td class="text-left" style="font-family: var(--font-main); font-weight: 500;">Equities</td>
+                        <td>600.00</td>
+                        <td>12.50</td>
+                        <td>18.40</td>
+                        <td>24.10</td>
+                        <td>20.00</td>
+                        <td class="text-left">
+                            <span class="warn">92.0%</span>
+                            <div class="bar-container"><div class="bar-fill bar-warn" style="width: 92%;"></div></div>
+                            <span class="mini-badge bg-yellow" style="margin-left: 8px;">WARN</span>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td class="text-left" style="font-family: var(--font-main); font-weight: 500;">Credit</td>
+                        <td>450.00</td>
+                        <td>9.80</td>
+                        <td>14.40</td>
+                        <td>19.50</td>
+                        <td>15.00</td>
+                        <td class="text-left">
+                            <span class="neg">96.0%</span>
+                            <div class="bar-container"><div class="bar-fill bar-breach" style="width: 96%;"></div></div>
+                            <span class="mini-badge bg-red" style="margin-left: 8px;">BREACH</span>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td class="text-left" style="font-family: var(--font-main); font-weight: 500;">Rates</td>
+                        <td>500.00</td>
+                        <td>8.20</td>
+                        <td>12.00</td>
+                        <td>16.80</td>
+                        <td>16.00</td>
+                        <td class="text-left">
+                            <span>75.0%</span>
+                            <div class="bar-container"><div class="bar-fill bar-normal" style="width: 75%;"></div></div>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td class="text-left" style="font-family: var(--font-main); font-weight: 500;">FX</td>
+                        <td>400.00</td>
+                        <td>6.50</td>
+                        <td>9.00</td>
+                        <td>12.30</td>
+                        <td>15.00</td>
+                        <td class="text-left">
+                            <span>60.0%</span>
+                            <div class="bar-container"><div class="bar-fill bar-normal" style="width: 60%;"></div></div>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td class="text-left" style="font-family: var(--font-main); font-weight: 500;">Fixed Income</td>
+                        <td>300.00</td>
+                        <td>4.10</td>
+                        <td>6.00</td>
+                        <td>8.50</td>
+                        <td>10.00</td>
+                        <td class="text-left">
+                            <span>60.0%</span>
+                            <div class="bar-container"><div class="bar-fill bar-normal" style="width: 60%;"></div></div>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td class="text-left" style="font-family: var(--font-main); font-weight: 500;">Commodities</td>
+                        <td>150.00</td>
+                        <td>5.00</td>
+                        <td>8.00</td>
+                        <td>11.20</td>
+                        <td>20.00</td>
+                        <td class="text-left">
+                            <span>40.0%</span>
+                            <div class="bar-container"><div class="bar-fill bar-normal" style="width: 40%;"></div></div>
+                        </td>
+                    </tr>
+                    <tr style="border-top: 2px solid var(--border); font-weight: bold; background: rgba(255,255,255,0.03);">
+                        <td class="text-left" style="font-family: var(--font-main);">TOTAL / DIVERSIFIED</td>
+                        <td>2,400.00</td>
+                        <td>28.40</td>
+                        <td>42.50</td>
+                        <td>55.20</td>
+                        <td>50.00</td>
+                        <td class="text-left">
+                            <span class="warn">85.0%</span>
+                            <div class="bar-container"><div class="bar-fill bar-warn" style="width: 85%;"></div></div>
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        
+        <div class="panel col-span-8">
+            <h2>30-Day Rolling VaR vs Actual P&L</h2>
+            <div class="flex-row" style="font-size: 11px; color: var(--text-muted); margin-bottom: 5px;">
+                <div><span style="display:inline-block; width:10px; height:10px; background:var(--green); margin-right:4px;"></span> Positive P&L</div>
+                <div><span style="display:inline-block; width:10px; height:10px; background:var(--red); margin-right:4px;"></span> Negative P&L</div>
+                <div><span style="display:inline-block; width:10px; height:2px; background:var(--orange); margin-right:4px; vertical-align:middle;"></span> VaR (99%) Limit</div>
+                <div><span style="display:inline-block; width:8px; height:8px; border-radius:50%; background:#fff; margin-right:4px;"></span> Backtesting Exception</div>
+            </div>
+            <div class="chart-container">
+                <canvas id="varChart"></canvas>
+            </div>
+        </div>
+
+        
+        <div class="panel col-span-4">
+            <h2>Sector Concentration</h2>
+            <div class="pie-container">
+                <div class="pie-chart"></div>
+                <div class="pie-legend">
+                    <div class="legend-item"><div class="legend-color" style="background: var(--blue);"></div><span>Technology (30%)</span></div>
+                    <div class="legend-item"><div class="legend-color" style="background: var(--purple);"></div><span>Financials (25%)</span></div>
+                    <div class="legend-item"><div class="legend-color" style="background: var(--cyan);"></div><span>Sovereign (20%)</span></div>
+                    <div class="legend-item"><div class="legend-color" style="background: var(--green);"></div><span>Energy (15%)</span></div>
+                    <div class="legend-item"><div class="legend-color" style="background: var(--yellow);"></div><span>Consumer (10%)</span></div>
+                </div>
+            </div>
+            
+            <h2 style="margin-top: 24px;">Top Single-Name Exposures</h2>
+            <table>
+                <tbody>
+                    <tr><td class="text-left">Apple Inc. (AAPL)</td><td>$125.4M</td></tr>
+                    <tr><td class="text-left">Microsoft Corp. (MSFT)</td><td>$110.2M</td></tr>
+                    <tr><td class="text-left">US Treasury 10Y</td><td>$95.0M</td></tr>
+                    <tr><td class="text-left">Exxon Mobil (XOM)</td><td>$65.8M</td></tr>
+                    <tr><td class="text-left">JPMorgan Chase (JPM)</td><td>$54.3M</td></tr>
+                </tbody>
+            </table>
+        </div>
+
+        
+        <div class="panel col-span-7">
+            <h2>Greeks Exposure (Aggregate in $M)</h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th class="text-left">Asset Class</th>
+                        <th>Δ Delta</th>
+                        <th>Γ Gamma</th>
+                        <th>ν Vega</th>
+                        <th>Θ Theta</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td class="text-left" style="font-family: var(--font-main);">Equities</td>
+                        <td class="pos">+45.2</td>
+                        <td class="neg">-2.1</td>
+                        <td class="pos">+5.4</td>
+                        <td class="neg">-1.8</td>
+                    </tr>
+                    <tr>
+                        <td class="text-left" style="font-family: var(--font-main);">Rates</td>
+                        <td class="neg">-12.8</td>
+                        <td class="pos">+0.5</td>
+                        <td class="pos">+8.2</td>
+                        <td class="neg">-3.2</td>
+                    </tr>
+                    <tr>
+                        <td class="text-left" style="font-family: var(--font-main);">Credit</td>
+                        <td class="pos">+28.5</td>
+                        <td class="neg">-1.2</td>
+                        <td class="pos">+4.1</td>
+                        <td class="neg">-2.5</td>
+                    </tr>
+                    <tr>
+                        <td class="text-left" style="font-family: var(--font-main);">FX</td>
+                        <td class="pos">+15.0</td>
+                        <td class="pos">+1.1</td>
+                        <td class="pos">+6.5</td>
+                        <td class="neg">-0.9</td>
+                    </tr>
+                    <tr style="border-top: 1px solid var(--border); font-weight: bold;">
+                        <td class="text-left" style="font-family: var(--font-main);">TOTAL</td>
+                        <td class="pos">+75.9</td>
+                        <td class="neg">-1.7</td>
+                        <td class="pos">+24.2</td>
+                        <td class="neg">-8.4</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        
+        <div class="panel col-span-5">
+            <h2>Net Delta by Currency ($M Eqv)</h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th class="text-left">Currency</th>
+                        <th>Exposure</th>
+                        <th class="text-left" style="width: 50%;">Direction</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td class="text-left" style="font-family: var(--font-main);">USD</td>
+                        <td class="pos">+25.4</td>
+                        <td class="text-left"><div class="bar-container" style="margin-left:0; width: 100%;"><div class="bar-fill" style="background: var(--green); width: 80%;"></div></div></td>
+                    </tr>
+                    <tr>
+                        <td class="text-left" style="font-family: var(--font-main);">EUR</td>
+                        <td class="neg">-15.2</td>
+                        <td class="text-left"><div class="bar-container" style="margin-left:0; width: 100%;"><div class="bar-fill" style="background: var(--red); width: 45%;"></div></div></td>
+                    </tr>
+                    <tr>
+                        <td class="text-left" style="font-family: var(--font-main);">GBP</td>
+                        <td class="pos">+8.5</td>
+                        <td class="text-left"><div class="bar-container" style="margin-left:0; width: 100%;"><div class="bar-fill" style="background: var(--green); width: 25%;"></div></div></td>
+                    </tr>
+                    <tr>
+                        <td class="text-left" style="font-family: var(--font-main);">JPY</td>
+                        <td class="neg">-8.0</td>
+                        <td class="text-left"><div class="bar-container" style="margin-left:0; width: 100%;"><div class="bar-fill" style="background: var(--red); width: 25%;"></div></div></td>
+                    </tr>
+                    <tr>
+                        <td class="text-left" style="font-family: var(--font-main);">CHF</td>
+                        <td class="pos">+4.3</td>
+                        <td class="text-left"><div class="bar-container" style="margin-left:0; width: 100%;"><div class="bar-fill" style="background: var(--green); width: 15%;"></div></div></td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        
+        <div class="panel col-span-12">
+            <h2>Historical Stress Testing (P&L Impact $M)</h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th class="text-left">Asset Class</th>
+                        <th class="text-center">2008 Fin Crisis</th>
+                        <th class="text-center">2020 COVID Shock</th>
+                        <th class="text-center">2022 Rate Shock</th>
+                        <th class="text-center">Brexit</th>
+                        <th class="text-center">Taper Tantrum</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td class="text-left" style="font-family: var(--font-main);">Equities</td>
+                        <td class="text-center heat-cell" style="background: rgba(239, 68, 68, 0.9);">-150.0</td>
+                        <td class="text-center heat-cell" style="background: rgba(239, 68, 68, 0.6);">-100.0</td>
+                        <td class="text-center heat-cell" style="background: rgba(239, 68, 68, 0.4);">-65.0</td>
+                        <td class="text-center heat-cell" style="background: rgba(239, 68, 68, 0.2);">-25.0</td>
+                        <td class="text-center heat-cell" style="background: rgba(239, 68, 68, 0.3);">-40.0</td>
+                    </tr>
+                    <tr>
+                        <td class="text-left" style="font-family: var(--font-main);">Credit</td>
+                        <td class="text-center heat-cell" style="background: rgba(239, 68, 68, 0.8);">-120.0</td>
+                        <td class="text-center heat-cell" style="background: rgba(239, 68, 68, 0.5);">-80.0</td>
+                        <td class="text-center heat-cell" style="background: rgba(239, 68, 68, 0.5);">-75.0</td>
+                        <td class="text-center heat-cell" style="background: rgba(239, 68, 68, 0.1);">-10.0</td>
+                        <td class="text-center heat-cell" style="background: rgba(239, 68, 68, 0.4);">-55.0</td>
+                    </tr>
+                    <tr>
+                        <td class="text-left" style="font-family: var(--font-main);">Rates</td>
+                        <td class="text-center heat-cell" style="background: rgba(16, 185, 129, 0.4);">+50.0</td>
+                        <td class="text-center heat-cell" style="background: rgba(16, 185, 129, 0.6);">+80.0</td>
+                        <td class="text-center heat-cell" style="background: rgba(239, 68, 68, 0.7);">-110.0</td>
+                        <td class="text-center heat-cell" style="background: rgba(16, 185, 129, 0.2);">+20.0</td>
+                        <td class="text-center heat-cell" style="background: rgba(239, 68, 68, 0.6);">-85.0</td>
+                    </tr>
+                    <tr>
+                        <td class="text-left" style="font-family: var(--font-main);">FX</td>
+                        <td class="text-center heat-cell" style="background: rgba(16, 185, 129, 0.1);">+10.0</td>
+                        <td class="text-center heat-cell" style="background: rgba(239, 68, 68, 0.1);">-5.0</td>
+                        <td class="text-center heat-cell" style="background: rgba(16, 185, 129, 0.3);">+35.0</td>
+                        <td class="text-center heat-cell" style="background: rgba(239, 68, 68, 0.4);">-45.0</td>
+                        <td class="text-center heat-cell" style="background: rgba(16, 185, 129, 0.2);">+15.0</td>
+                    </tr>
+                    <tr>
+                        <td class="text-left" style="font-family: var(--font-main);">Commodities</td>
+                        <td class="text-center heat-cell" style="background: rgba(239, 68, 68, 0.3);">-40.0</td>
+                        <td class="text-center heat-cell" style="background: rgba(239, 68, 68, 0.4);">-60.0</td>
+                        <td class="text-center heat-cell" style="background: rgba(16, 185, 129, 0.4);">+45.0</td>
+                        <td class="text-center heat-cell" style="background: rgba(239, 68, 68, 0.1);">-5.0</td>
+                        <td class="text-center heat-cell" style="background: rgba(239, 68, 68, 0.2);">-20.0</td>
+                    </tr>
+                    <tr>
+                        <td class="text-left" style="font-family: var(--font-main);">Fixed Income</td>
+                        <td class="text-center heat-cell" style="background: rgba(239, 68, 68, 0.2);">-20.0</td>
+                        <td class="text-center heat-cell" style="background: rgba(239, 68, 68, 0.1);">-10.0</td>
+                        <td class="text-center heat-cell" style="background: rgba(239, 68, 68, 0.3);">-35.0</td>
+                        <td class="text-center heat-cell" style="background: rgba(16, 185, 129, 0.1);">+5.0</td>
+                        <td class="text-center heat-cell" style="background: rgba(239, 68, 68, 0.2);">-25.0</td>
+                    </tr>
+                    <tr style="border-top: 2px solid var(--border); font-weight: bold;">
+                        <td class="text-left" style="font-family: var(--font-main);">FIRM TOTAL</td>
+                        <td class="text-center heat-cell" style="background: rgba(239, 68, 68, 1); font-size: 14px;">-270.0</td>
+                        <td class="text-center heat-cell" style="background: rgba(239, 68, 68, 0.8); font-size: 14px;">-175.0</td>
+                        <td class="text-center heat-cell" style="background: rgba(239, 68, 68, 0.9); font-size: 14px;">-205.0</td>
+                        <td class="text-center heat-cell" style="background: rgba(239, 68, 68, 0.4); font-size: 14px;">-60.0</td>
+                        <td class="text-center heat-cell" style="background: rgba(239, 68, 68, 0.9); font-size: 14px;">-210.0</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+    </div>
+
+    <script>
+
+        function drawChart() {
+            const canvas = document.getElementById('varChart');
+            const ctx = canvas.getContext('2d');
+            const container = canvas.parentElement;
+
+            canvas.width = container.clientWidth;
+            canvas.height = container.clientHeight;
+            
+            const w = canvas.width;
+            const h = canvas.height;
+
+            const pnl = [12, -5, 8, -15, 20, 5, -3, 10, -45, -8, 12, 15, -2, 6, -12, 4, 18, -48, -5, 10, 22, -10, 5, 8, -4, 14, -18, 7, -2, 11];
+            const var99 = [-35, -35, -36, -36, -35, -34, -34, -35, -36, -42, -40, -38, -38, -37, -37, -36, -35, -38, -45, -42, -40, -39, -38, -38, -37, -37, -38, -38, -37, -37];
+
+            const padding = { top: 10, right: 10, bottom: 20, left: 30 };
+            const chartW = w - padding.left - padding.right;
+            const chartH = h - padding.top - padding.bottom;
+            
+            const yMax = 30;
+            const yMin = -60;
+            const yRange = yMax - yMin;
+            
+            const numPoints = pnl.length;
+            const xStep = chartW / (numPoints - 1);
+
+            const getY = (val) => padding.top + chartH - ((val - yMin) / yRange) * chartH;
+            
+            ctx.clearRect(0, 0, w, h);
+
+            ctx.strokeStyle = '#2a3143';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+
+            const yZero = getY(0);
+            ctx.moveTo(padding.left, yZero);
+            ctx.lineTo(w - padding.right, yZero);
+            ctx.stroke();
+
+            ctx.fillStyle = '#94a3b8';
+            ctx.font = '10px sans-serif';
+            ctx.textAlign = 'right';
+            ctx.textBaseline = 'middle';
+            [-60, -30, 0, 30].forEach(val => {
+                ctx.fillText(val, padding.left - 5, getY(val));
+                ctx.beginPath();
+                ctx.moveTo(padding.left, getY(val));
+                ctx.lineTo(w - padding.right, getY(val));
+                ctx.stroke();
+            });
+
+            ctx.beginPath();
+            ctx.moveTo(padding.left, getY(var99[0]));
+            for(let i = 1; i < numPoints; i++) {
+                ctx.lineTo(padding.left + i * xStep, getY(var99[i]));
+            }
+            ctx.strokeStyle = '#f97316';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            ctx.lineTo(padding.left + (numPoints - 1) * xStep, getY(yMin));
+            ctx.lineTo(padding.left, getY(yMin));
+            ctx.fillStyle = 'rgba(249, 115, 22, 0.05)';
+            ctx.fill();
+
+            const barWidth = Math.max((chartW / numPoints) - 4, 2);
+            
+            for(let i = 0; i < numPoints; i++) {
+                const x = padding.left + i * xStep - barWidth/2;
+                const val = pnl[i];
+                const y = getY(val);
+
+                ctx.fillStyle = val >= 0 ? '#10b981' : '#ef4444';
+                const barH = Math.abs(y - yZero);
+                ctx.fillRect(x, val >= 0 ? y : yZero, barWidth, barH);
+
+                if(val < var99[i]) {
+                    ctx.beginPath();
+                    ctx.arc(padding.left + i * xStep, y - 6, 4, 0, Math.PI * 2);
+                    ctx.fillStyle = '#ffffff';
+                    ctx.fill();
+                    ctx.strokeStyle = '#ef4444';
+                    ctx.lineWidth = 2;
+                    ctx.stroke();
+                }
+            }
+        }
+
+        window.onload = drawChart;
+        window.onresize = drawChart;
+    </script>
+</body>
+</html>

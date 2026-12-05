@@ -1,0 +1,449 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Market Risk Dashboard — Trading Desk</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+    font-size: 11px;
+    color: #1a1a1a;
+    background: #fff;
+    line-height: 1.3;
+    overflow: hidden;
+    height: 100vh;
+    width: 100vw;
+  }
+  .dashboard {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr 1fr;
+    grid-template-rows: auto auto auto auto;
+    gap: 12px;
+    padding: 10px 14px 8px 14px;
+    height: 100vh;
+  }
+  .dash-header {
+    grid-column: 1 / -1;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    border-bottom: 1.5px solid #1a1a1a;
+    padding-bottom: 4px;
+    margin-bottom: 0;
+  }
+  .dash-header h1 { font-size: 15px; font-weight: 700; letter-spacing: -0.3px; }
+  .dash-header .meta { font-size: 10px; color: #666; }
+  .panel { min-width: 0; }
+  .panel-title {
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: #555;
+    margin-bottom: 4px;
+    border-bottom: 1px solid #ccc;
+    padding-bottom: 2px;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 10.5px; }
+  table thead th {
+    text-align: left;
+    font-weight: 600;
+    font-size: 9.5px;
+    color: #555;
+    border-bottom: 1px solid #999;
+    padding: 2px 4px 2px 0;
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+  }
+  table thead th.num { text-align: right; }
+  table tbody td {
+    padding: 1.5px 4px 1.5px 0;
+    vertical-align: middle;
+  }
+  table tbody tr:nth-child(even) { background: #f7f7f7; }
+  table tbody td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  table tbody td.name { text-align: left; }
+  table tbody tr:last-child td { border-bottom: 1px solid #999; }
+  .total-row td { font-weight: 700; border-top: 1px solid #666; }
+  .breach { color: #c0392b; font-weight: 700; }
+  .warn { color: #d4850a; font-weight: 700; }
+  .ok { color: #1a1a1a; }
+  .bullet-container { display: flex; align-items: center; gap: 4px; }
+  .bullet-bar { position: relative; height: 10px; flex: 1; background: #e8e8e8; }
+  .bullet-bar .range-good { position: absolute; left: 0; top: 0; height: 100%; background: #e0e0e0; }
+  .bullet-bar .range-warn { position: absolute; top: 0; height: 100%; background: #f0d6a0; }
+  .bullet-bar .range-danger { position: absolute; top: 0; height: 100%; background: #f0b0a0; }
+  .bullet-bar .actual { position: absolute; top: 1px; height: 8px; background: #1a1a1a; width: 3px; }
+  .bullet-bar .limit-mark { position: absolute; top: -1px; height: 12px; border-left: 2px solid #c0392b; }
+  .sparkline-cell { display: inline-block; vertical-align: middle; }
+  svg.sparkline { display: block; }
+  .var-chart-container { position: relative; }
+  canvas { display: block; }
+  .exception-dot { fill: #c0392b; }
+  .stress-neg { color: #c0392b; }
+  .stress-pos { color: #27864a; }
+  .bar-inline {
+    display: inline-block;
+    height: 8px;
+    background: #555;
+    vertical-align: middle;
+    margin-left: 4px;
+  }
+  .bar-neg {
+    background: #c0392b;
+  }
+  .bar-pos {
+    background: #27864a;
+  }
+  .conc-bar {
+    display: inline-block;
+    height: 7px;
+    background: #888;
+    vertical-align: middle;
+  }
+  .kpi { font-size: 18px; font-weight: 700; letter-spacing: -0.5px; }
+  .kpi-label { font-size: 9px; color: #666; text-transform: uppercase; letter-spacing: 0.3px; }
+  .kpi-row { display: flex; gap: 16px; margin-bottom: 4px; }
+  .kpi-item { }
+  .section-a { grid-column: 1 / 3; }
+  .section-b { grid-column: 3 / 5; }
+  .section-full { grid-column: 1 / -1; }
+  .section-q1 { grid-column: 1 / 2; }
+  .section-q2 { grid-column: 2 / 3; }
+  .section-q3 { grid-column: 3 / 4; }
+  .section-q4 { grid-column: 4 / 5; }
+  .section-h1 { grid-column: 1 / 3; }
+  .section-h2 { grid-column: 3 / 5; }
+  .section-t1 { grid-column: 1 / 2; }
+  .section-t2 { grid-column: 2 / 4; }
+  .section-t3 { grid-column: 4 / 5; }
+  .neg { color: #c0392b; }
+  .pos { color: #27864a; }
+</style>
+</head>
+<body>
+<div class="dashboard" id="dashboard">
+
+  <div class="dash-header">
+    <h1>Market Risk Dashboard</h1>
+    <span class="meta">COB 2024-12-19 &nbsp;|&nbsp; Updated 17:32 UTC &nbsp;|&nbsp; All figures USD millions unless stated</span>
+  </div>
+
+  
+  <div class="panel section-q1">
+    <div class="panel-title">Portfolio Summary</div>
+    <div class="kpi-row" style="margin-top:4px;">
+      <div class="kpi-item"><div class="kpi">$2.41B</div><div class="kpi-label">Total Portfolio Value</div></div>
+    </div>
+    <table style="margin-top:6px;">
+      <thead><tr><th>Asset Class</th><th class="num">Value ($M)</th><th class="num">Weight</th><th style="width:40px;"></th></tr></thead>
+      <tbody>
+        <tr><td class="name">Equities</td><td class="num">724</td><td class="num">30.0%</td><td><span class="sparkline-cell" id="sp-eq"></span></td></tr>
+        <tr><td class="name">Fixed Income</td><td class="num">578</td><td class="num">24.0%</td><td><span class="sparkline-cell" id="sp-fi"></span></td></tr>
+        <tr><td class="name">FX</td><td class="num">361</td><td class="num">15.0%</td><td><span class="sparkline-cell" id="sp-fx"></span></td></tr>
+        <tr><td class="name">Commodities</td><td class="num">289</td><td class="num">12.0%</td><td><span class="sparkline-cell" id="sp-cm"></span></td></tr>
+        <tr><td class="name">Credit</td><td class="num">265</td><td class="num">11.0%</td><td><span class="sparkline-cell" id="sp-cr"></span></td></tr>
+        <tr><td class="name">Rates</td><td class="num">193</td><td class="num">8.0%</td><td><span class="sparkline-cell" id="sp-rt"></span></td></tr>
+        <tr class="total-row"><td class="name">Total</td><td class="num">2,410</td><td class="num">100%</td><td></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="panel section-q2">
+    <div class="panel-title">Value at Risk &amp; Expected Shortfall ($M)</div>
+    <table>
+      <thead><tr><th>Asset Class</th><th class="num">VaR 95%</th><th class="num">VaR 99%</th><th class="num">ES 99%</th></tr></thead>
+      <tbody>
+        <tr><td class="name">Equities</td><td class="num">8.2</td><td class="num">13.6</td><td class="num">17.1</td></tr>
+        <tr><td class="name">Fixed Income</td><td class="num">5.1</td><td class="num">8.4</td><td class="num">10.9</td></tr>
+        <tr><td class="name">FX</td><td class="num">4.3</td><td class="num">7.1</td><td class="num">9.2</td></tr>
+        <tr><td class="name">Commodities</td><td class="num">5.8</td><td class="num">9.5</td><td class="num">12.3</td></tr>
+        <tr><td class="name">Credit</td><td class="num">3.9</td><td class="num">6.4</td><td class="num">8.5</td></tr>
+        <tr><td class="name">Rates</td><td class="num">2.4</td><td class="num">4.0</td><td class="num">5.2</td></tr>
+        <tr class="total-row"><td class="name">Total (div.)</td><td class="num">21.7</td><td class="num">35.8</td><td class="num">46.4</td></tr>
+      </tbody>
+    </table>
+    <div style="margin-top:6px; font-size:9px; color:#666;">1-day horizon · Historical simulation · Diversified</div>
+  </div>
+
+  <div class="panel section-q3">
+    <div class="panel-title">VaR Limit Utilisation by Desk</div>
+    <div id="bullet-graphs"></div>
+  </div>
+
+  <div class="panel section-q4">
+    <div class="panel-title">Greeks Exposure — Portfolio ($M)</div>
+    <table>
+      <thead><tr><th>Asset Class</th><th class="num">Delta</th><th class="num">Gamma</th><th class="num">Vega</th><th class="num">Theta</th></tr></thead>
+      <tbody>
+        <tr><td class="name">Equities</td><td class="num">142.3</td><td class="num">2.8</td><td class="num">4.1</td><td class="num neg">−0.34</td></tr>
+        <tr><td class="name">Fixed Income</td><td class="num">−87.6</td><td class="num">1.2</td><td class="num">2.3</td><td class="num neg">−0.18</td></tr>
+        <tr><td class="name">FX</td><td class="num">56.4</td><td class="num">0.9</td><td class="num">3.7</td><td class="num neg">−0.22</td></tr>
+        <tr><td class="name">Commodities</td><td class="num">31.2</td><td class="num">1.5</td><td class="num">2.9</td><td class="num neg">−0.15</td></tr>
+        <tr><td class="name">Credit</td><td class="num">−22.1</td><td class="num">0.4</td><td class="num">1.1</td><td class="num neg">−0.09</td></tr>
+        <tr><td class="name">Rates</td><td class="num">−64.8</td><td class="num">0.7</td><td class="num">1.8</td><td class="num neg">−0.12</td></tr>
+        <tr class="total-row"><td class="name">Total</td><td class="num">55.4</td><td class="num">7.5</td><td class="num">15.9</td><td class="num neg">−1.10</td></tr>
+      </tbody>
+    </table>
+    <div style="margin-top:6px;">
+      <div class="panel-title" style="margin-top:2px;">Net Delta by Currency ($M)</div>
+      <table>
+        <tbody>
+          <tr><td class="name" style="width:32px;">USD</td><td class="num" style="width:46px;">28.4</td><td><span class="bar-inline bar-pos" style="width:56px;"></span></td></tr>
+          <tr><td class="name">EUR</td><td class="num">14.2</td><td><span class="bar-inline bar-pos" style="width:28px;"></span></td></tr>
+          <tr><td class="name">GBP</td><td class="num">8.7</td><td><span class="bar-inline bar-pos" style="width:17px;"></span></td></tr>
+          <tr><td class="name">JPY</td><td class="num">−6.3</td><td><span class="bar-inline bar-neg" style="width:12px;"></span></td></tr>
+          <tr><td class="name">CHF</td><td class="num">10.4</td><td><span class="bar-inline bar-pos" style="width:21px;"></span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  
+  <div class="panel section-a">
+    <div class="panel-title">30-Day Rolling VaR (99%) vs Actual P&amp;L ($M)</div>
+    <canvas id="varChart" height="155"></canvas>
+    <div style="font-size:9px; color:#666; margin-top:2px;">
+      <span style="display:inline-block;width:10px;height:2px;background:#888;vertical-align:middle;margin-right:3px;"></span>VaR limit
+      <span style="display:inline-block;width:10px;height:2px;background:#1a1a1a;vertical-align:middle;margin-left:10px;margin-right:3px;"></span>−VaR (99%)
+      <span style="display:inline-block;width:6px;height:6px;background:#5a8abf;vertical-align:middle;margin-left:10px;margin-right:3px;border-radius:50%;"></span>Daily P&L
+      <span style="display:inline-block;width:6px;height:6px;background:#c0392b;vertical-align:middle;margin-left:10px;margin-right:3px;border-radius:50%;"></span>VaR exception (3 in 30 days)
+    </div>
+  </div>
+
+  <div class="panel section-b">
+    <div class="panel-title">Stress Test P&amp;L Impact ($M)</div>
+    <table>
+      <thead><tr><th>Scenario</th><th class="num">Equities</th><th class="num">Fixed Inc</th><th class="num">FX</th><th class="num">Commod</th><th class="num">Credit</th><th class="num">Rates</th><th class="num" style="font-weight:700;">Total</th></tr></thead>
+      <tbody>
+        <tr><td class="name">2008 Financial Crisis</td><td class="num stress-neg">−86.4</td><td class="num stress-neg">−32.1</td><td class="num stress-neg">−28.7</td><td class="num stress-neg">−41.2</td><td class="num stress-neg">−52.6</td><td class="num stress-pos">+12.3</td><td class="num stress-neg" style="font-weight:700;">−228.7</td></tr>
+        <tr><td class="name">2020 COVID Crash</td><td class="num stress-neg">−72.1</td><td class="num stress-pos">+8.4</td><td class="num stress-neg">−19.3</td><td class="num stress-neg">−35.8</td><td class="num stress-neg">−38.2</td><td class="num stress-pos">+15.7</td><td class="num stress-neg" style="font-weight:700;">−141.3</td></tr>
+        <tr><td class="name">2022 Rate Shock</td><td class="num stress-neg">−41.3</td><td class="num stress-neg">−58.7</td><td class="num stress-neg">−14.2</td><td class="num stress-neg">−8.9</td><td class="num stress-neg">−29.4</td><td class="num stress-neg">−44.1</td><td class="num stress-neg" style="font-weight:700;">−196.6</td></tr>
+        <tr><td class="name">Brexit (Jun 2016)</td><td class="num stress-neg">−24.8</td><td class="num stress-pos">+5.2</td><td class="num stress-neg">−31.6</td><td class="num stress-neg">−6.1</td><td class="num stress-neg">−12.3</td><td class="num stress-pos">+3.8</td><td class="num stress-neg" style="font-weight:700;">−65.8</td></tr>
+        <tr><td class="name">Taper Tantrum (2013)</td><td class="num stress-neg">−18.2</td><td class="num stress-neg">−34.6</td><td class="num stress-neg">−12.8</td><td class="num stress-neg">−5.3</td><td class="num stress-neg">−15.7</td><td class="num stress-neg">−21.9</td><td class="num stress-neg" style="font-weight:700;">−108.5</td></tr>
+      </tbody>
+    </table>
+    <div style="margin-top:6px;">
+      <div class="panel-title">Stress Impact — Total P&amp;L</div>
+      <div id="stress-bars" style="margin-top:2px;"></div>
+    </div>
+  </div>
+
+  
+  <div class="panel section-h1">
+    <div class="panel-title">Top 10 Single-Name Exposures ($M)</div>
+    <table>
+      <thead><tr><th style="width:20px;">#</th><th>Name</th><th>Sector</th><th class="num">Exposure</th><th class="num">% Port</th><th style="width:80px;">Bar</th></tr></thead>
+      <tbody id="top-exposures"></tbody>
+    </table>
+  </div>
+
+  <div class="panel section-h2">
+    <div class="panel-title">Sector Concentration (% of Total Exposure)</div>
+    <table>
+      <thead><tr><th>Sector</th><th class="num">Exposure ($M)</th><th class="num">Weight</th><th style="width:120px;"></th></tr></thead>
+      <tbody id="sector-conc"></tbody>
+    </table>
+  </div>
+
+</div>
+
+<script>
+
+function sparkline(containerId, data, w, h) {
+  const el = document.getElementById(containerId);
+  if(!el) return;
+  const min = Math.min(...data), max = Math.max(...data);
+  const range = max - min || 1;
+  w = w || 50; h = h || 14;
+  const pts = data.map((v,i) => {
+    const x = (i/(data.length-1))*w;
+    const y = h - ((v-min)/range)*(h-2) - 1;
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(' ');
+  el.innerHTML = `<svg class="sparkline" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><polyline points="${pts}" fill="none" stroke="#555" stroke-width="1"/></svg>`;
+}
+sparkline('sp-eq',[700,708,712,718,714,720,724],50,14);
+sparkline('sp-fi',[590,585,582,580,576,579,578],50,14);
+sparkline('sp-fx',[350,355,358,362,364,360,361],50,14);
+sparkline('sp-cm',[280,283,290,295,292,288,289],50,14);
+sparkline('sp-cr',[270,268,264,262,266,267,265],50,14);
+sparkline('sp-rt',[200,198,196,194,192,193,193],50,14);
+
+(function(){
+  const desks = [
+    {name:'Eq Flow', actual:82, limit:100, warn:80, danger:90},
+    {name:'Eq Deriv', actual:93, limit:100, warn:80, danger:90},
+    {name:'Rates', actual:71, limit:100, warn:80, danger:90},
+    {name:'FX Spot', actual:64, limit:100, warn:80, danger:90},
+    {name:'FX Opt', actual:91, limit:100, warn:80, danger:90},
+    {name:'Credit', actual:58, limit:100, warn:80, danger:90},
+    {name:'Commod', actual:76, limit:100, warn:80, danger:90},
+  ];
+  const container = document.getElementById('bullet-graphs');
+  let html = '<table style="width:100%;"><thead><tr><th style="width:58px;">Desk</th><th class="num" style="width:36px;">Util%</th><th>VaR vs Limit</th></tr></thead><tbody>';
+  desks.forEach((d,i) => {
+    const isBreach = d.actual >= d.danger;
+    const isWarn = d.actual >= d.warn && d.actual < d.danger;
+    const cls = isBreach ? 'breach' : (isWarn ? 'warn' : 'ok');
+    const bg = i%2===1 ? ' style="background:#f7f7f7;"' : '';
+    html += `<tr${bg}><td class="name">${d.name}</td><td class="num ${cls}">${d.actual}%</td><td><div style="position:relative;height:10px;background:#ebebeb;width:100%;">`;
+    html += `<div style="position:absolute;left:0;top:0;height:100%;width:${d.warn}%;background:#e0e0e0;"></div>`;
+    html += `<div style="position:absolute;left:${d.warn}%;top:0;height:100%;width:${d.danger-d.warn}%;background:#f0d6a0;"></div>`;
+    html += `<div style="position:absolute;left:${d.danger}%;top:0;height:100%;width:${100-d.danger}%;background:#f0b0a0;"></div>`;
+    html += `<div style="position:absolute;left:${d.actual}%;top:0;width:3px;height:100%;background:#1a1a1a;"></div>`;
+    html += `</div></td></tr>`;
+  });
+  html += '</tbody></table>';
+  html += '<div style="font-size:9px;color:#666;margin-top:3px;"><span class="breach">■</span> ≥90% breach &nbsp;<span class="warn">■</span> ≥80% warning</div>';
+  container.innerHTML = html;
+})();
+
+(function(){
+  const canvas = document.getElementById('varChart');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.parentElement.offsetWidth;
+  const H = 155;
+  canvas.width = W;
+  canvas.height = H;
+
+  const varLimit = 42;
+  const var99 = [34.2,33.8,34.5,35.1,35.8,36.2,35.9,35.4,34.8,34.1,33.6,34.2,35.0,35.7,36.4,36.8,37.2,36.9,36.1,35.5,34.9,35.3,35.8,36.2,36.5,35.9,35.2,34.6,35.1,35.8];
+  const pnl = [2.1,-8.4,5.3,-12.7,3.8,-6.2,15.4,-3.1,7.2,-18.3,4.5,-2.8,9.1,-7.6,1.2,-25.8,6.3,-4.1,11.2,-9.4,3.7,-1.5,8.3,-15.2,2.4,-6.8,4.9,-37.1,7.8,-11.3];
+
+  const pad = {t:12,r:40,b:18,l:40};
+  const cw = W - pad.l - pad.r;
+  const ch = H - pad.t - pad.b;
+
+  const allVals = [...var99.map(v=>-v), ...pnl, varLimit, -varLimit];
+  const yMin = -45;
+  const yMax = 20;
+  const yRange = yMax - yMin;
+
+  function yPos(v) { return pad.t + ch - ((v - yMin)/yRange)*ch; }
+  function xPos(i) { return pad.l + (i/(var99.length-1))*cw; }
+
+  ctx.strokeStyle = '#ccc';
+  ctx.lineWidth = 0.5;
+  ctx.beginPath();
+  ctx.moveTo(pad.l, yPos(0));
+  ctx.lineTo(W-pad.r, yPos(0));
+  ctx.stroke();
+
+  ctx.strokeStyle = '#999';
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4,3]);
+  ctx.beginPath();
+  ctx.moveTo(pad.l, yPos(-varLimit));
+  ctx.lineTo(W-pad.r, yPos(-varLimit));
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.strokeStyle = '#1a1a1a';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  for(let i=0;i<var99.length;i++){
+    const x = xPos(i), y = yPos(-var99[i]);
+    if(i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+  }
+  ctx.stroke();
+
+  const exceptions = [];
+  for(let i=0;i<pnl.length;i++){
+    const x = xPos(i), y = yPos(pnl[i]);
+    const isException = pnl[i] < -var99[i];
+    ctx.beginPath();
+    ctx.arc(x, y, isException?3.5:2.5, 0, Math.PI*2);
+    ctx.fillStyle = isException ? '#c0392b' : '#5a8abf';
+    ctx.fill();
+    if(isException) exceptions.push(i);
+  }
+
+  ctx.fillStyle = '#666';
+  ctx.font = '9px -apple-system, sans-serif';
+  ctx.textAlign = 'right';
+  for(let v = -40; v <= 20; v += 10){
+    ctx.fillText(v.toString(), pad.l - 4, yPos(v) + 3);
+  }
+
+  ctx.textAlign = 'center';
+  for(let i=0;i<30;i+=5){
+    const d = 30 - i;
+    ctx.fillText(`−${d}d`, xPos(i), H - 4);
+  }
+  ctx.fillText('Today', xPos(29), H - 4);
+})();
+
+(function(){
+  const scenarios = [
+    {name:'2008 Crisis', val:-228.7},
+    {name:'2022 Rates', val:-196.6},
+    {name:'2020 COVID', val:-141.3},
+    {name:'Taper Tant.', val:-108.5},
+    {name:'Brexit', val:-65.8}
+  ];
+  const maxAbs = 230;
+  const container = document.getElementById('stress-bars');
+  let html = '<table style="width:100%"><tbody>';
+  scenarios.forEach((s,i) => {
+    const w = Math.abs(s.val)/maxAbs*100;
+    const bg = i%2===1 ? ' style="background:#f7f7f7;"' : '';
+    html += `<tr${bg}><td class="name" style="width:80px;font-size:10px;">${s.name}</td><td class="num stress-neg" style="width:50px;font-size:10px;">${s.val.toFixed(1)}</td><td><div class="bar-inline bar-neg" style="width:${w}%;max-width:100%;display:block;height:8px;"></div></td></tr>`;
+  });
+  html += '</tbody></table>';
+  container.innerHTML = html;
+})();
+
+(function(){
+  const data = [
+    {name:'Apple Inc', sector:'Technology', exp:48.2, pct:2.0},
+    {name:'JPMorgan Chase', sector:'Financials', exp:41.7, pct:1.7},
+    {name:'US Treasury 10Y', sector:'Government', exp:38.9, pct:1.6},
+    {name:'Microsoft Corp', sector:'Technology', exp:36.4, pct:1.5},
+    {name:'Exxon Mobil', sector:'Energy', exp:32.1, pct:1.3},
+    {name:'Goldman Sachs', sector:'Financials', exp:29.8, pct:1.2},
+    {name:'Shell PLC', sector:'Energy', exp:27.3, pct:1.1},
+    {name:'Germany Bund 10Y', sector:'Government', exp:25.6, pct:1.1},
+    {name:'Amazon.com', sector:'Technology', exp:24.1, pct:1.0},
+    {name:'Barclays PLC', sector:'Financials', exp:22.8, pct:0.9},
+  ];
+  const maxExp = 50;
+  const tbody = document.getElementById('top-exposures');
+  let html = '';
+  data.forEach((d,i) => {
+    const w = (d.exp/maxExp)*70;
+    const bg = i%2===1 ? ' style="background:#f7f7f7;"' : '';
+    html += `<tr${bg}><td class="num" style="color:#999;">${i+1}</td><td class="name">${d.name}</td><td class="name" style="color:#666;">${d.sector}</td><td class="num">${d.exp.toFixed(1)}</td><td class="num">${d.pct.toFixed(1)}%</td><td><div class="conc-bar" style="width:${w}px;"></div></td></tr>`;
+  });
+  tbody.innerHTML = html;
+})();
+
+(function(){
+  const data = [
+    {name:'Technology', exp:412, pct:17.1},
+    {name:'Financials', exp:386, pct:16.0},
+    {name:'Government', exp:342, pct:14.2},
+    {name:'Energy', exp:298, pct:12.4},
+    {name:'Healthcare', exp:241, pct:10.0},
+    {name:'Industrials', exp:193, pct:8.0},
+    {name:'Consumer Disc.', exp:168, pct:7.0},
+    {name:'Utilities', exp:132, pct:5.5},
+    {name:'Materials', exp:120, pct:5.0},
+    {name:'Other', exp:118, pct:4.9},
+  ];
+  const maxPct = 18;
+  const tbody = document.getElementById('sector-conc');
+  let html = '';
+  data.forEach((d,i) => {
+    const w = (d.pct/maxPct)*110;
+    const bg = i%2===1 ? ' style="background:#f7f7f7;"' : '';
+    html += `<tr${bg}><td class="name">${d.name}</td><td class="num">${d.exp}</td><td class="num">${d.pct.toFixed(1)}%</td><td><div class="conc-bar" style="width:${w}px;"></div></td></tr>`;
+  });
+  tbody.innerHTML = html;
+})();
+</script>
+</body>
+</html>
